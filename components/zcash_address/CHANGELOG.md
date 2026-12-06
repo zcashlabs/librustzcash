@@ -10,6 +10,46 @@ workspace.
 
 ## [Unreleased]
 
+### Added
+- The following items require `zcash_unstable="nu8"`:
+  - `zcash_address::unified::{PqScheme, PqP2shReceiver, PqP2shReceivers}`
+  - `zcash_address::unified::DataTypecode::PqP2sh`
+  - `zcash_address::unified::Typecode::PQ_P2SH`
+  - `zcash_address::unified::Receiver::PqP2sh`
+  - `zcash_address::unified::Ivk::PqP2sh`
+  - `zcash_address::unified::ParseError::{NotPermittedBesidePqP2sh,
+    NotPermittedInContainer}`
+  - `zcash_address::unified::testing::{arb_pq_scheme, arb_pq_p2sh_receiver,
+    arb_pq_p2sh_receivers, arb_r2_pq_p2sh_address}` (also behind the
+    `test-dependencies` feature)
+
+### Changed
+- With `zcash_unstable="nu8"`, typecode `0x04` denotes a post-quantum P2SH
+  item, as specified in the draft ZIP "Post-Quantum Transparent Protocol",
+  instead of an unknown item.
+  A decoded container holds a `Receiver::PqP2sh` or an `Ivk::PqP2sh` where it
+  previously held an unknown item of typecode `0x04`. `Encoding::decode` and
+  `Encoding::try_from_items` return an error for:
+  - a Unified Address or a Unified Incoming Viewing Key that holds an item of
+    this typecode and a data item other than an Orchard item, with
+    `ParseError::NotPermittedBesidePqP2sh`;
+  - a Unified Full Viewing Key that holds an item of this typecode, with
+    `ParseError::NotPermittedInContainer`;
+  - a Revision 0 Unified Incoming Viewing Key that holds an item of this
+    typecode, with `ParseError::NotDefinedInRevision`;
+  - an item of this typecode whose data has an invalid length, with
+    `ParseError::InvalidEncoding`.
+- With `zcash_unstable="nu8"`,
+  `zcash_address::unified::DataTypecode::is_transparent` returns `true` for
+  `DataTypecode::PqP2sh`. `Encoding::encode` therefore uses the
+  transparent-including (`tu`) prefix for a Revision 2 Unified Address that
+  holds a `Receiver::PqP2sh`. A Revision 0 Unified Address that holds a
+  `Receiver::PqP2sh` must also hold an Orchard receiver.
+- With `zcash_unstable="nu8"`,
+  `zcash_address::unified::Address::has_receiver_of_type(PoolType::Transparent)`,
+  and therefore `ZcashAddress::can_receive_as` and
+  `ZcashAddress::is_transparent_only`, count a `Receiver::PqP2sh`.
+
 ## [0.14.1] - 2026-12-07
 
 ### Fixed
