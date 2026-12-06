@@ -654,6 +654,8 @@ impl UnifiedAddress {
         #[cfg(feature = "sapling")]
         let result = result.chain(self.sapling.map(Receiver::Sapling));
         let result = result.chain(self.transparent.map(Receiver::Transparent));
+        #[cfg(zcash_unstable = "nu8")]
+        let result = result.chain(self.pq_p2sh.map(Receiver::PqP2sh));
         result.collect()
     }
 }
@@ -669,6 +671,11 @@ pub enum Receiver {
     #[cfg(feature = "sapling")]
     Sapling(PaymentAddress),
     Transparent(TransparentAddress),
+    /// A post-quantum P2SH receiver, as specified in the draft ZIP *Post-Quantum
+    /// Transparent Protocol*.
+    // TODO(zcash/zips#1518): Link the ZIP once it has a number, and drop "draft".
+    #[cfg(zcash_unstable = "nu8")]
+    PqP2sh(unified::PqP2shReceiver),
 }
 
 impl Receiver {
@@ -679,6 +686,10 @@ impl Receiver {
     /// revision, a Sapling receiver becomes a Sapling address, and a transparent receiver
     /// becomes a transparent address. Every revision can encode a Unified Address with a
     /// single Orchard receiver.
+    ///
+    /// A post-quantum P2SH receiver has no address format of its own. It becomes a Unified
+    /// Address encoded at Revision 2 for either value of `ua_revision`, because Revision 0
+    /// cannot encode an address without a shielded receiver.
     ///
     /// [ZIP 316]: https://zips.z.cash/zip-0316
     #[cfg_attr(not(feature = "orchard"), allow(unused_variables))]
@@ -703,6 +714,14 @@ impl Receiver {
             }
             Receiver::Transparent(TransparentAddress::ScriptHash(data)) => {
                 ZcashAddress::from_transparent_p2sh(net, *data)
+            }
+            #[cfg(zcash_unstable = "nu8")]
+            Receiver::PqP2sh(receiver) => {
+                let item = Uitem::Data(unified::Receiver::PqP2sh(*receiver));
+                let ua = unified::Address::try_from_items(Revision::R2, vec![item]).expect(
+                    "Revision 2 permits a unified address with a single post-quantum P2SH receiver.",
+                );
+                ZcashAddress::from_unified(net, ua)
             }
         }
     }
@@ -733,6 +752,8 @@ impl Receiver {
             Receiver::Transparent(TransparentAddress::ScriptHash(data)) => {
                 unified::Receiver::P2sh(*data)
             }
+            #[cfg(zcash_unstable = "nu8")]
+            Receiver::PqP2sh(receiver) => unified::Receiver::PqP2sh(*receiver),
         })
     }
 }
@@ -1060,6 +1081,9 @@ mod tests {
     use zcash_protocol::consensus::{BlockHeight, MAIN_NETWORK, NetworkType, TEST_NETWORK};
 
     use super::{Address, PruneError, UnifiedAddress};
+
+    #[cfg(zcash_unstable = "nu8")]
+    use super::Receiver;
     use crate::encoding::{UnifiedDecodingError, UnifiedEncodingError};
 
     #[cfg(feature = "sapling")]
@@ -1318,6 +1342,56 @@ mod tests {
             ua.encode_revision(&MAIN_NETWORK, Revision::R0),
             Err(UnifiedEncodingError::NotRepresentable { .. })
         );
+    }
+
+    /// A Unified Address whose only receiver is the post-quantum P2SH receiver of
+    /// [`pq_p2sh_receiver`].
+    #[cfg(zcash_unstable = "nu8")]
+    fn pq_p2sh_only_address() -> UnifiedAddress {
+        #[cfg(feature = "orchard")]
+        return UnifiedAddress::from_pq_p2sh_receiver(None, pq_p2sh_receiver(), None, None);
+        #[cfg(not(feature = "orchard"))]
+        return UnifiedAddress::from_pq_p2sh_receiver(pq_p2sh_receiver(), None, None);
+    }
+
+    #[cfg(zcash_unstable = "nu8")]
+    #[test]
+    fn understood_receivers_of_pq_p2sh_address_include_the_pq_p2sh_receiver() {
+        assert!(matches!(
+            pq_p2sh_only_address().as_understood_receivers().as_slice(),
+            [Receiver::PqP2sh(receiver)] if *receiver == pq_p2sh_receiver()
+        ));
+    }
+
+    #[cfg(zcash_unstable = "nu8")]
+    #[test]
+    fn pq_p2sh_receiver_corresponds_only_to_an_address_that_holds_it() {
+        let holder = pq_p2sh_only_address().to_zcash_address(NetworkType::Main);
+        assert!(Receiver::PqP2sh(pq_p2sh_receiver()).corresponds(&holder));
+
+        let other = unified::PqP2shReceiver::from_parts(unified::PqScheme::BONSAI, [0x00; 32]);
+        assert!(!Receiver::PqP2sh(other).corresponds(&holder));
+    }
+
+    #[cfg(zcash_unstable = "nu8")]
+    #[test]
+    fn pq_p2sh_receiver_converts_to_single_receiver_revision_2_address() {
+        let expected = unified::Address::try_from_items(
+            Revision::R2,
+            vec![Uitem::Data(unified::Receiver::PqP2sh(pq_p2sh_receiver()))],
+        )
+        .expect("a post-quantum P2SH receiver alone is a valid Revision 2 address");
+
+        // Revision 0 cannot encode an address without a shielded receiver, so the
+        // conversion uses Revision 2 for either requested revision.
+        for revision in [Revision::R0, Revision::R2] {
+            let addr = Receiver::PqP2sh(pq_p2sh_receiver())
+                .to_zcash_address_revision(NetworkType::Main, revision);
+            assert_eq!(
+                unified::Address::decode(&addr.encode()),
+                Ok((NetworkType::Main, Revision::R2, expected.clone()))
+            );
+        }
     }
 
     #[cfg(all(zcash_unstable = "nu8", feature = "orchard"))]
