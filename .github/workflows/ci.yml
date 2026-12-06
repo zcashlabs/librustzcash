@@ -55,10 +55,10 @@ jobs:
           ${{
             fromJSON(
               github.event_name == 'schedule'
-              && '["transparent", "transparent-inputs-only", "transparent-key-encoding-only", "Sapling-only", "Orchard", "all-pools", "all-features", "NuTachyon"]'
+              && '["transparent", "transparent-inputs-only", "transparent-key-encoding-only", "Sapling-only", "Orchard", "all-pools", "all-features", "NuTachyon", "NU8"]'
               || (
                 github.event_name == 'pull_request'
-                && '["all-features"]'
+                && '["all-features", "NU8"]'
                 || '["transparent", "transparent-inputs-only", "transparent-key-encoding-only", "Sapling-only", "Orchard", "all-pools", "all-features"]'
               )
             )
@@ -73,12 +73,16 @@ jobs:
         ${{
           matrix.state == 'NuTachyon'
           && '--cfg zcash_unstable="nutachyon"'
+          || matrix.state == 'NU8'
+          && '--cfg zcash_unstable="nu8"'
           || ''
         }}
       RUSTDOCFLAGS: >-
         ${{
           matrix.state == 'NuTachyon'
           && '--cfg zcash_unstable="nutachyon"'
+          || matrix.state == 'NU8'
+          && '--cfg zcash_unstable="nu8"'
           || ''
         }}
 
@@ -92,7 +96,7 @@ jobs:
           transparent-pool: ${{ matrix.state == 'transparent' }}
           orchard-pool: ${{ matrix.state == 'Orchard' }}
           all-pools: ${{ matrix.state == 'all-pools' }}
-          all-features: ${{ matrix.state == 'all-features' || matrix.state == 'NuTachyon' }}
+          all-features: ${{ matrix.state == 'all-features' || matrix.state == 'NuTachyon' || matrix.state == 'NU8' }}
           extra-features: >-
             ${{
               matrix.state == 'transparent-inputs-only'
@@ -107,7 +111,7 @@ jobs:
         with:
           shared-key: msrv
           # Unstable cfg states have distinct RUSTFLAGS-derived cache keys.
-          save-if: ${{ matrix.state == 'all-features' || matrix.state == 'NuTachyon' }}
+          save-if: ${{ matrix.state == 'all-features' || matrix.state == 'NuTachyon' || matrix.state == 'NU8' }}
       - name: Run tests
         shell: bash
         env:
@@ -195,7 +199,7 @@ jobs:
           ${{
             fromJSON(
               github.event_name == 'schedule'
-              && '["all-features", "NuTachyon"]'
+              && '["all-features", "NuTachyon", "NU8"]'
               || '["all-features"]'
             )
           }}
@@ -209,18 +213,24 @@ jobs:
         exclude:
           - target: macOS
             state: NuTachyon
+          - target: macOS
+            state: NU8
 
     env:
       RUSTFLAGS: >-
         ${{
           matrix.state == 'NuTachyon'
           && '--cfg zcash_unstable="nutachyon"'
+          || matrix.state == 'NU8'
+          && '--cfg zcash_unstable="nu8"'
           || ''
         }}
       RUSTDOCFLAGS: >-
         ${{
           matrix.state == 'NuTachyon'
           && '--cfg zcash_unstable="nutachyon"'
+          || matrix.state == 'NU8'
+          && '--cfg zcash_unstable="nu8"'
           || ''
         }}
 
@@ -235,7 +245,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: msrv
-          save-if: ${{ matrix.state == 'all-features' || matrix.state == 'NuTachyon' }}
+          save-if: ${{ matrix.state == 'all-features' || matrix.state == 'NuTachyon' || matrix.state == 'NU8' }}
       - name: Run tests
         shell: bash
         env:
@@ -264,7 +274,7 @@ jobs:
           ${{
             fromJSON(
               github.event_name == 'schedule'
-              && '["all-pools", "NuTachyon"]'
+              && '["all-pools", "NuTachyon", "NU8"]'
               || '["all-pools"]'
             )
           }}
@@ -275,6 +285,9 @@ jobs:
 
           - state: NuTachyon
             rustflags: '--cfg zcash_unstable="nutachyon"'
+
+          - state: NU8
+            rustflags: '--cfg zcash_unstable="nu8"'
 
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
