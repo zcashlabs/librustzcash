@@ -1569,6 +1569,9 @@ impl UnifiedFullViewingKey {
             sapling: self.sapling.as_ref().map(|s| s.to_external_ivk()),
             #[cfg(feature = "orchard")]
             orchard: self.orchard.as_ref().map(|o| o.to_ivk(Scope::External)),
+            // A full viewing key never holds post-quantum P2SH receivers.
+            #[cfg(zcash_unstable = "nu8")]
+            pq_p2sh: None,
             expiry_height: self.expiry_height,
             expiry_time: self.expiry_time,
             // An item that this build cannot interpret has no derivable incoming viewing key
@@ -1831,6 +1834,8 @@ pub struct UnifiedIncomingViewingKey {
     sapling: Option<::sapling::zip32::IncomingViewingKey>,
     #[cfg(feature = "orchard")]
     orchard: Option<orchard::keys::IncomingViewingKey>,
+    #[cfg(zcash_unstable = "nu8")]
+    pq_p2sh: Option<unified::PqP2shReceivers>,
     unknown: Vec<(u32, Vec<u8>)>,
     /// The typecodes of the data items of the full viewing key that this key was derived from
     /// that could not be carried over, because this build cannot interpret them.
@@ -1855,6 +1860,8 @@ impl core::fmt::Debug for UnifiedIncomingViewingKey {
         d.field("sapling", &self.sapling.as_ref().map(|_| "..."));
         #[cfg(feature = "orchard")]
         d.field("orchard", &self.orchard.as_ref().map(|_| "..."));
+        #[cfg(zcash_unstable = "nu8")]
+        d.field("pq_p2sh", &self.pq_p2sh);
         d.field(
             "unknown_typecodes",
             &self
@@ -1911,12 +1918,50 @@ impl UnifiedIncomingViewingKey {
             sapling,
             #[cfg(feature = "orchard")]
             orchard,
+            #[cfg(zcash_unstable = "nu8")]
+            pq_p2sh: None,
             unknown,
             unconverted_typecodes: vec![],
             expiry_height,
             expiry_time,
             unknown_metadata,
         }
+    }
+
+    /// Returns this key with the given list of post-quantum P2SH receivers, as specified in
+    /// the draft ZIP *Post-Quantum Transparent Protocol*.
+    ///
+    /// A watch-only wallet cannot derive a post-quantum P2SH receiver from a key, so the
+    /// holder of the spending keys adds the receivers themselves. Under the draft ZIP, a
+    /// Unified Address derived from the result at diversifier index `j` holds entry `j` of
+    /// `receivers`.
+    ///
+    /// Preconditions: None.
+    ///
+    /// Inputs:
+    /// - `receivers`: the receivers, in the order of the diversifier indices that they
+    ///   serve. They replace any list that this key holds.
+    ///
+    /// Outputs: the key, or [`UnifiedEncodingError::NotRepresentable`] if the result has no
+    /// [ZIP 316] Revision 2 encoding. The draft ZIP permits only an Orchard item and
+    /// metadata items beside a post-quantum P2SH item, so a key with a Sapling item, a
+    /// transparent item or an unknown data item cannot hold the list.
+    ///
+    /// Side effects: None.
+    ///
+    /// [ZIP 316]: https://zips.z.cash/zip-0316
+    // TODO(zcash/zips#1518): Link the ZIP once it has a number, and drop "draft".
+    #[cfg(zcash_unstable = "nu8")]
+    pub fn with_pq_p2sh_receivers(
+        self,
+        receivers: unified::PqP2shReceivers,
+    ) -> Result<Self, UnifiedEncodingError> {
+        let key = Self {
+            pq_p2sh: Some(receivers),
+            ..self
+        };
+        key.render(Revision::R2)?;
+        Ok(key)
     }
 
     /// Parses a `UnifiedIncomingViewingKey` from its [ZIP 316] string encoding at any
@@ -1956,6 +2001,8 @@ impl UnifiedIncomingViewingKey {
         let mut sapling = None;
         #[cfg(feature = "transparent-inputs")]
         let mut transparent = None;
+        #[cfg(zcash_unstable = "nu8")]
+        let mut pq_p2sh = None;
         let mut unknown = vec![];
         let mut expiry_height = None;
         let mut expiry_time = None;
@@ -2006,15 +2053,9 @@ impl UnifiedIncomingViewingKey {
                     #[cfg(not(feature = "transparent-inputs"))]
                     unknown.push((u32::from(unified::Typecode::P2SH), data.to_vec()));
                 }
-                // `UnifiedIncomingViewingKey` has no field for a post-quantum P2SH item, so
-                // this function stores the item as an unknown item. `render` encodes the
-                // unknown item unchanged.
                 #[cfg(zcash_unstable = "nu8")]
                 Uitem::Data(unified::Ivk::PqP2sh(receivers)) => {
-                    unknown.push((
-                        u32::from(unified::Typecode::PQ_P2SH),
-                        receivers.as_bytes().to_vec(),
-                    ));
+                    pq_p2sh = Some(receivers.clone());
                 }
                 Uitem::Data(unified::Ivk::Unknown { typecode, data }) => {
                     unknown.push((*typecode, data.clone()));
@@ -2038,6 +2079,8 @@ impl UnifiedIncomingViewingKey {
             sapling,
             #[cfg(feature = "orchard")]
             orchard,
+            #[cfg(zcash_unstable = "nu8")]
+            pq_p2sh,
             unknown,
             // A parsed key keeps every item that it cannot interpret in `unknown`, and so
             // describes itself completely.
@@ -2112,6 +2155,8 @@ impl UnifiedIncomingViewingKey {
             }
             TransparentIvk::P2sh(p) => unified::Ivk::P2sh(p.to_bytes()),
         }));
+        #[cfg(zcash_unstable = "nu8")]
+        let data_items = data_items.chain(self.pq_p2sh.clone().map(unified::Ivk::PqP2sh));
 
         let meta_items = core::iter::empty()
             .chain(self.unknown_metadata.iter().map(|(typecode, data)| {
@@ -2209,6 +2254,18 @@ impl UnifiedIncomingViewingKey {
         &self.orchard
     }
 
+    /// Returns whether this key has a list of post-quantum P2SH receivers.
+    #[cfg(zcash_unstable = "nu8")]
+    pub fn has_pq_p2sh(&self) -> bool {
+        self.pq_p2sh.is_some()
+    }
+
+    /// Returns the list of post-quantum P2SH receivers of this key, if present.
+    #[cfg(zcash_unstable = "nu8")]
+    pub fn pq_p2sh(&self) -> Option<&unified::PqP2shReceivers> {
+        self.pq_p2sh.as_ref()
+    }
+
     /// Returns the expiry height metadata for this key, if present.
     pub fn expiry_height(&self) -> Option<consensus::BlockHeight> {
         self.expiry_height
@@ -2225,6 +2282,11 @@ impl UnifiedIncomingViewingKey {
     ///
     /// For unknown items, exact equality of (typecode, data) is required. Future
     /// revisions may apply more specific semantics for known metadata typecodes.
+    ///
+    /// A list of post-quantum P2SH receivers in `self` matches the list in `other` if it
+    /// holds every receiver of the list in `other` at the same index, and possibly further
+    /// receivers after them. This is the append-only rule of the draft ZIP *Post-Quantum
+    /// Transparent Protocol* for an updated export of the list.
     pub fn subsumes(&self, other: &UnifiedIncomingViewingKey) -> bool {
         #[cfg(feature = "orchard")]
         match (other.orchard(), &self.orchard) {
@@ -2247,6 +2309,17 @@ impl UnifiedIncomingViewingKey {
         #[cfg(feature = "transparent-inputs")]
         match (&other.transparent, &self.transparent) {
             (Some(e), Some(n)) if e != n => {
+                return false;
+            }
+            (Some(_), None) => return false,
+            _ => {}
+        }
+
+        #[cfg(zcash_unstable = "nu8")]
+        match (&other.pq_p2sh, &self.pq_p2sh) {
+            // Every encoded receiver has the same length, so a prefix of the encoding is a
+            // prefix of the list.
+            (Some(e), Some(n)) if !n.as_bytes().starts_with(e.as_bytes()) => {
                 return false;
             }
             (Some(_), None) => return false,
@@ -3946,10 +4019,134 @@ mod tests {
     /// Transparent Protocol*.
     #[cfg(zcash_unstable = "nu8")]
     mod pq_p2sh {
+        use alloc::vec::Vec;
+
+        use zcash_address::unified::{
+            self, Encoding, Ivk, PqP2shReceiver, PqP2shReceivers, PqScheme, Revision, Uitem,
+        };
+        use zcash_protocol::consensus::{MAIN_NETWORK, NetworkType};
+
         use crate::keys::{
             ReceiverRequirement::{Allow, Omit, Require},
-            ReceiverRequirementError, ReceiverRequirements,
+            ReceiverRequirementError, ReceiverRequirements, UnifiedIncomingViewingKey,
         };
+
+        #[cfg(any(feature = "orchard", feature = "sapling"))]
+        use {crate::encoding::UnifiedEncodingError, zip32::AccountId};
+
+        #[cfg(feature = "orchard")]
+        use zip32::Scope;
+
+        /// A post-quantum P2SH receiver for the Bonsai scheme whose commitment is 32 copies
+        /// of `byte`.
+        fn receiver(byte: u8) -> PqP2shReceiver {
+            PqP2shReceiver::from_parts(PqScheme::BONSAI, [byte; 32])
+        }
+
+        /// The list of post-quantum P2SH receivers whose commitment bytes are `bytes`.
+        fn receivers(bytes: &[u8]) -> PqP2shReceivers {
+            let receivers: Vec<_> = bytes.iter().copied().map(receiver).collect();
+            PqP2shReceivers::from_receivers(&receivers).expect("the list is not empty")
+        }
+
+        /// Decodes a Revision 2 UIVK whose data items are `items`.
+        fn uivk_from_items(items: Vec<Ivk>) -> UnifiedIncomingViewingKey {
+            let container = unified::Uivk::try_from_items(
+                Revision::R2,
+                items.into_iter().map(Uitem::Data).collect(),
+            )
+            .expect("the items form a valid Revision 2 UIVK");
+            UnifiedIncomingViewingKey::decode(&MAIN_NETWORK, &container.encode(&NetworkType::Main))
+                .expect("the items are valid keys")
+        }
+
+        /// The Orchard incoming viewing key item of a fixed test account.
+        #[cfg(feature = "orchard")]
+        fn orchard_ivk_item() -> Ivk {
+            let sk = orchard::keys::SpendingKey::from_zip32_seed(&[0; 32], 1, AccountId::ZERO)
+                .expect("the derivation path yields a valid key");
+            let fvk = orchard::keys::FullViewingKey::from(&sk);
+            Ivk::Orchard(fvk.to_ivk(Scope::External).to_bytes())
+        }
+
+        #[cfg(feature = "orchard")]
+        #[test]
+        fn uivk_with_orchard_and_pq_p2sh_items_round_trips_at_revision_2() {
+            let list = receivers(&[1, 2]);
+            let uivk = uivk_from_items(vec![orchard_ivk_item(), Ivk::PqP2sh(list.clone())]);
+            assert!(uivk.has_orchard());
+            assert_eq!(uivk.pq_p2sh(), Some(&list));
+            assert!(uivk.unknown.is_empty());
+
+            assert!(matches!(
+                uivk.encode_revision(&MAIN_NETWORK, Revision::R0),
+                Err(UnifiedEncodingError::NotRepresentable { .. })
+            ));
+            let encoded = uivk
+                .encode(&MAIN_NETWORK)
+                .expect("Revision 2 encodes the key");
+            assert_eq!(
+                UnifiedIncomingViewingKey::decode(&MAIN_NETWORK, &encoded),
+                Ok(uivk)
+            );
+        }
+
+        #[cfg(feature = "orchard")]
+        #[test]
+        fn pq_p2sh_receivers_may_be_added_to_an_orchard_only_key() {
+            let list = receivers(&[1, 2]);
+            let with_list = uivk_from_items(vec![orchard_ivk_item()])
+                .with_pq_p2sh_receivers(list.clone())
+                .expect("an Orchard item may accompany a post-quantum P2SH item");
+            assert_eq!(
+                with_list,
+                uivk_from_items(vec![orchard_ivk_item(), Ivk::PqP2sh(list)])
+            );
+        }
+
+        #[cfg(feature = "sapling")]
+        #[test]
+        fn pq_p2sh_receivers_may_not_be_added_to_a_key_with_a_sapling_item() {
+            let extsk = crate::keys::sapling::spending_key(&[0; 32], 1, AccountId::ZERO)
+                .expect("the derivation path yields a valid key");
+            let sapling_ivk = extsk
+                .to_diversifiable_full_viewing_key()
+                .to_external_ivk()
+                .to_bytes();
+            assert!(matches!(
+                uivk_from_items(vec![Ivk::Sapling(sapling_ivk)])
+                    .with_pq_p2sh_receivers(receivers(&[1])),
+                Err(UnifiedEncodingError::NotRepresentable { .. })
+            ));
+        }
+
+        #[test]
+        fn extended_receiver_list_subsumes_the_list_it_extends() {
+            let first = uivk_from_items(vec![Ivk::PqP2sh(receivers(&[1, 2]))]);
+            let second = uivk_from_items(vec![Ivk::PqP2sh(receivers(&[1, 2, 3]))]);
+            assert!(second.subsumes(&first));
+            assert!(!first.subsumes(&second));
+            assert_ne!(first, second);
+        }
+
+        #[test]
+        fn receiver_list_with_a_changed_entry_does_not_subsume_the_original() {
+            let original = uivk_from_items(vec![Ivk::PqP2sh(receivers(&[1, 2]))]);
+            let changed = uivk_from_items(vec![Ivk::PqP2sh(receivers(&[1, 9, 3]))]);
+            assert!(!changed.subsumes(&original));
+            assert!(!original.subsumes(&changed));
+        }
+
+        #[test]
+        fn key_without_receiver_list_does_not_subsume_a_key_with_one() {
+            let with_list = uivk_from_items(vec![Ivk::PqP2sh(receivers(&[1]))]);
+            #[cfg(feature = "orchard")]
+            {
+                let without_list = uivk_from_items(vec![orchard_ivk_item()]);
+                assert!(!without_list.subsumes(&with_list));
+            }
+            assert!(with_list.subsumes(&with_list));
+        }
 
         #[test]
         fn existing_requirements_omit_pq_p2sh_receiver() {
