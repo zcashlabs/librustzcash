@@ -20,6 +20,8 @@ and this library adheres to Rust's notion of
 - `zcash_pool_migration::engine::MigrationBackend::Crossing`
 - `zcash_pool_migration::engine::PoolMigrationRead::Crossing`
 - `zcash_pool_migration::engine::MigrationProver::Crossing`
+- `zcash_pool_migration::testing::{assert_transfer_laws, assert_preparation_laws}` (under the
+  `test-dependencies` and `orchard` features)
 - `zcash_pool_migration::engine::MigrationCrypto::destination_key`
 - `zcash_pool_migration::engine::CommitError::NoDestinationViewingKey`
 - `zcash_pool_migration::engine::RebuildError::NoDestinationViewingKey`
