@@ -96,8 +96,8 @@ fn fixture(version: TxVersion, input_count: usize) -> Fixture {
         .new_tree(&mut runner)
         .unwrap()
         .current();
-    let transparent = TransparentBundle {
-        vin: (0..input_count)
+    let transparent = TransparentBundle::from_parts(
+        (0..input_count)
             .map(|index| {
                 TxIn::from_parts(
                     OutPoint::new(PREVOUT_HASH, u32::try_from(index).unwrap()),
@@ -106,11 +106,11 @@ fn fixture(version: TxVersion, input_count: usize) -> Fixture {
                 )
             })
             .collect(),
-        vout: (0..OUTPUT_COUNT)
+        (0..OUTPUT_COUNT)
             .map(|_| TxOut::new(OUTPUT_VALUE, script_pubkey()))
             .collect(),
-        authorization: TransparentAuthorized,
-    };
+        TransparentAuthorized,
+    );
     let branch = match version {
         TxVersion::V5 => BranchId::Nu5,
         TxVersion::V7 => BranchId::Nu8,
@@ -323,25 +323,27 @@ mod v7 {
         PrecomputedSighashData::new(
             tx.map_bundles(
                 |bundle| {
-                    bundle.map(|b| Bundle {
-                        authorization: Prevouts(
+                    bundle.map(|b| {
+                        let authorization = Prevouts(
                             b.vin
                                 .iter()
                                 .map(|_| TxOut::new(INPUT_VALUE, script_pubkey()))
                                 .collect(),
-                        ),
-                        vin: b
-                            .vin
-                            .into_iter()
-                            .map(|i| {
-                                TxIn::from_parts(
-                                    i.prevout().clone(),
-                                    i.script_sig().clone(),
-                                    i.sequence(),
-                                )
-                            })
-                            .collect(),
-                        vout: b.vout,
+                        );
+                        Bundle::from_parts(
+                            b.vin
+                                .into_iter()
+                                .map(|i| {
+                                    TxIn::from_parts(
+                                        i.prevout().clone(),
+                                        i.script_sig().clone(),
+                                        i.sequence(),
+                                    )
+                                })
+                                .collect(),
+                            b.vout,
+                            authorization,
+                        )
                     })
                 },
                 |bundle| bundle,

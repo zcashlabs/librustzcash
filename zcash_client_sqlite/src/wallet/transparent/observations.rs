@@ -759,11 +759,8 @@ pub(crate) mod tests {
         vin: Vec<TxIn<TransparentAuthorized>>,
         vout: Vec<TxOut<Zatoshis>>,
     ) -> Transaction {
-        let bundle = Bundle::<TransparentAuthorized, Zatoshis> {
-            vin,
-            vout,
-            authorization: TransparentAuthorized,
-        };
+        let bundle =
+            Bundle::<TransparentAuthorized, Zatoshis>::from_parts(vin, vout, TransparentAuthorized);
 
         TransactionData::<Authorized>::from_parts(
             TxVersion::V5,

@@ -65,6 +65,10 @@ impl TransactionBytes {
     /// The variant-0 transparent `SIGHASH_ALL` rule is also delegated: identifying
     /// signatures passed to `OP_CHECKSIG*` and `OP_CHECKMULTISIG*` requires the
     /// referenced `scriptPubKey` and script execution.
+    /// PQ inputs additionally require UTXO-kind checks and execution of the committed
+    /// body, including its hash, script limits, signature budget, and Bonsai
+    /// signatures. Coinbase maturity and shielding restrictions apply to both kinds
+    /// of transparent coin and also require UTXO context.
     ///
     /// # Errors
     ///
@@ -249,7 +253,7 @@ fn check_required_effects(body: &V7TransactionBodyBytes) -> Result<(), V7Validat
 /// authorizing entry. Empty shielded effecting entries are rejected by the byte layer.
 fn check_required_auth(body: &V7TransactionBodyBytes) -> Result<(), V7ValidationError> {
     if let Some(transparent) = body.transparent() {
-        let tx_in_count = transparent.inputs().len();
+        let tx_in_count = transparent.inputs().len() + transparent.pq_inputs().len();
         if tx_in_count > 0 && body.transparent_auth().is_none() {
             return Err(V7ValidationError::MissingTransparentAuth { tx_in_count });
         }
@@ -281,7 +285,7 @@ fn check_coinbase_restrictions(body: &V7TransactionBodyBytes) -> Result<(), V7Va
     }
 
     if let Some(transparent) = body.transparent() {
-        let tx_in_count = transparent.inputs().len();
+        let tx_in_count = transparent.inputs().len() + transparent.pq_inputs().len();
         if tx_in_count > 0 {
             return Err(V7ValidationError::Consensus(
                 crate::transaction::V7ConsensusError::CoinbaseTransparentInputs { tx_in_count },

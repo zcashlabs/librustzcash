@@ -1691,15 +1691,15 @@ mod transparent_observation_tests {
         let prevout = OutPoint::new([0x33; 32], 7);
         let value = Zatoshis::const_from_u64(1000);
 
-        let bundle = Bundle::<TransparentAuthorized, Zatoshis> {
-            vin: vec![TxIn::from_parts(
+        let bundle = Bundle::<TransparentAuthorized, Zatoshis>::from_parts(
+            vec![TxIn::from_parts(
                 prevout.clone(),
                 push_script(&[&[0x30; 71], &pubkey]),
                 0,
             )],
-            vout: vec![TxOut::new(value, Script::from(&recipient.script()))],
-            authorization: TransparentAuthorized,
-        };
+            vec![TxOut::new(value, Script::from(&recipient.script()))],
+            TransparentAuthorized,
+        );
 
         assert_eq!(
             transparent_address_observations(&tx_from_bundle(bundle)),
@@ -1752,8 +1752,8 @@ mod transparent_observation_tests {
             ),
             output_count in 0usize..4,
         ) {
-            let bundle = Bundle::<TransparentAuthorized, Zatoshis> {
-                vin: script_sigs
+            let bundle = Bundle::<TransparentAuthorized, Zatoshis>::from_parts(
+                script_sigs
                     .iter()
                     .enumerate()
                     .map(|(i, code)| {
@@ -1764,7 +1764,7 @@ mod transparent_observation_tests {
                         )
                     })
                     .collect(),
-                vout: (0..output_count)
+                (0..output_count)
                     .map(|i| {
                         TxOut::new(
                             Zatoshis::const_from_u64(1),
@@ -1775,8 +1775,8 @@ mod transparent_observation_tests {
                         )
                     })
                     .collect(),
-                authorization: TransparentAuthorized,
-            };
+                TransparentAuthorized,
+            );
             let tx = tx_from_bundle(bundle);
             let is_coinbase = zcash_primitives::transaction::coinbase::is_coinbase(&tx);
 
@@ -1800,15 +1800,15 @@ mod transparent_observation_tests {
         let recipient = TransparentAddress::PublicKeyHash([0x44; 20]);
         let value = Zatoshis::const_from_u64(500);
 
-        let bundle = Bundle::<TransparentAuthorized, Zatoshis> {
-            vin: vec![TxIn::from_parts(
+        let bundle = Bundle::<TransparentAuthorized, Zatoshis>::from_parts(
+            vec![TxIn::from_parts(
                 OutPoint::NULL,
                 push_script(&[&[0x01, 0x02, 0x03]]),
                 0,
             )],
-            vout: vec![TxOut::new(value, Script::from(&recipient.script()))],
-            authorization: TransparentAuthorized,
-        };
+            vec![TxOut::new(value, Script::from(&recipient.script()))],
+            TransparentAuthorized,
+        );
 
         assert_eq!(
             transparent_address_observations(&tx_from_bundle(bundle)),

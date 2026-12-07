@@ -6,6 +6,8 @@ use zcash_script::{script, solver};
 
 use crate::address::{Script, TransparentAddress};
 
+pub mod pq;
+
 pub trait Authorization: Debug {
     type ScriptSig: Debug + Clone + PartialEq;
 }
@@ -53,9 +55,68 @@ pub struct Bundle<A: Authorization, V> {
     pub vin: Vec<TxIn<A>>,
     pub vout: Vec<TxOut<V>>,
     pub authorization: A,
+    pub(crate) pq_vin: Vec<pq::Input<A>>,
+    pub(crate) pq_vout: Vec<pq::Output<V>>,
 }
 
 impl<A: Authorization, V> Bundle<A, V> {
+    /// Constructs a bundle with legacy inputs and outputs and empty PQ lists.
+    pub fn from_parts(vin: Vec<TxIn<A>>, vout: Vec<TxOut<V>>, authorization: A) -> Self {
+        Self {
+            vin,
+            vout,
+            authorization,
+            pq_vin: Vec::new(),
+            pq_vout: Vec::new(),
+        }
+    }
+
+    /// Sets the PQ input and output lists. These require the V7 transaction format.
+    pub fn with_pq(mut self, inputs: Vec<pq::Input<A>>, outputs: Vec<pq::Output<V>>) -> Self {
+        self.pq_vin = inputs;
+        self.pq_vout = outputs;
+        self
+    }
+
+    /// Returns the PQ inputs in wire order.
+    pub fn pq_inputs(&self) -> &[pq::Input<A>] {
+        &self.pq_vin
+    }
+
+    /// Returns the PQ outputs in wire order.
+    pub fn pq_outputs(&self) -> &[pq::Output<V>] {
+        &self.pq_vout
+    }
+
+    /// Returns whether either input list is nonempty.
+    pub fn has_inputs(&self) -> bool {
+        !self.vin.is_empty() || !self.pq_vin.is_empty()
+    }
+
+    /// Returns whether all four lists are empty.
+    pub fn is_empty(&self) -> bool {
+        !self.has_inputs() && self.vout.is_empty() && self.pq_vout.is_empty()
+    }
+
+    /// Returns whether the bundle creates or spends PQ coins.
+    pub fn has_pq(&self) -> bool {
+        !self.pq_vin.is_empty() || !self.pq_vout.is_empty()
+    }
+
+    /// Returns an output's index in the shared outpoint space.
+    ///
+    /// Returns `None` if `index` is outside the PQ output list or the result exceeds `u32`.
+    pub fn pq_output_index(&self, index: usize) -> Option<u32> {
+        (index < self.pq_vout.len())
+            .then(|| {
+                self.vout
+                    .len()
+                    .checked_add(index)
+                    .and_then(|n| u32::try_from(n).ok())
+            })
+            .flatten()
+    }
+
     #[allow(deprecated)]
     pub fn map_authorization<B: Authorization, F: MapAuth<A, B>>(self, f: F) -> Bundle<B, V> {
         Bundle {
@@ -71,6 +132,19 @@ impl<A: Authorization, V> Bundle<A, V> {
                 })
                 .collect(),
             vout: self.vout,
+            pq_vin: self
+                .pq_vin
+                .into_iter()
+                .map(|input| {
+                    pq::Input::new(
+                        input.prevout().clone(),
+                        f.map_script_sig(input.script_sig().clone()),
+                        input.sequence(),
+                    )
+                    .expect("mapping authorization preserves non-null PQ prevouts")
+                })
+                .collect(),
+            pq_vout: self.pq_vout,
             authorization: f.map_authorization(self.authorization),
         }
     }
@@ -293,11 +367,7 @@ pub mod testing {
             if vin.is_empty() && vout.is_empty() {
                 None
             } else {
-                Some(Bundle {
-                    vin,
-                    vout,
-                    authorization: Authorized,
-                })
+                Some(Bundle::from_parts(vin, vout, Authorized))
             }
         })
     }

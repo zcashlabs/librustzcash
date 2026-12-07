@@ -685,10 +685,11 @@ mod tests {
                 0,
                 height,
                 vp.build(),
-                Some(Bundle {
+                Some(Bundle::from_parts(
                     vin,
-                    ..transparent_outputs_only()
-                }),
+                    transparent_outputs_only().vout,
+                    TransparentAuthorized,
+                )),
                 None,
                 None,
                 None,
@@ -702,21 +703,22 @@ mod tests {
         }
 
         fn transparent_outputs_only() -> Bundle<TransparentAuthorized, Zatoshis> {
-            Bundle {
-                vin: vec![],
-                vout: vec![TxOut::new(TEST_OUTPUT_VALUE, Script::default())],
-                authorization: TransparentAuthorized,
-            }
+            Bundle::from_parts(
+                vec![],
+                vec![TxOut::new(TEST_OUTPUT_VALUE, Script::default())],
+                TransparentAuthorized,
+            )
         }
 
         fn transparent_transaction(
             version: TxVersion,
             vin: Vec<TxIn<TransparentAuthorized>>,
         ) -> Transaction {
-            let transparent_bundle = Some(Bundle {
+            let transparent_bundle = Some(Bundle::from_parts(
                 vin,
-                ..transparent_outputs_only()
-            });
+                transparent_outputs_only().vout,
+                TransparentAuthorized,
+            ));
             let data = if version == TxVersion::V7 {
                 TransactionData::<Authorized>::from_parts_v7(
                     BranchId::Nu8,

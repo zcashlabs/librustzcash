@@ -636,15 +636,15 @@ fn transparent_only_typed_v5_round_trip() {
 #[test]
 fn cached_effects_versions_access_and_authorized_defaults() {
     for version in [TxVersion::V5, TxVersion::V6] {
-        let transparent = ::transparent::bundle::Bundle {
-            vin: vec![::transparent::bundle::TxIn::from_parts(
+        let transparent = ::transparent::bundle::Bundle::from_parts(
+            vec![::transparent::bundle::TxIn::from_parts(
                 ::transparent::bundle::OutPoint::new([1; 32], 2),
                 (),
                 3,
             )],
-            vout: vec![],
-            authorization: ::transparent::bundle::EffectsOnly,
-        };
+            vec![],
+            ::transparent::bundle::EffectsOnly,
+        );
         let data = TransactionData::<EffectsOnly>::from_parts(
             version,
             BranchId::Nu7,
@@ -679,11 +679,11 @@ fn cached_effects_versions_access_and_authorized_defaults() {
         let other = Transaction::from_effects(data, &()).unwrap();
         assert_eq!(other.txid(), expected);
         let mut empty = other.into_data();
-        empty.transparent_bundle = Some(::transparent::bundle::Bundle {
-            vin: vec![],
-            vout: vec![],
-            authorization: ::transparent::bundle::EffectsOnly,
-        });
+        empty.transparent_bundle = Some(::transparent::bundle::Bundle::from_parts(
+            vec![],
+            vec![],
+            ::transparent::bundle::EffectsOnly,
+        ));
         assert!(matches!(
             Transaction::from_effects(empty, &()),
             Err(EffectsTransactionError::InconsistentData(_))
@@ -4468,6 +4468,7 @@ mod v7 {
             transparent_effects.extend_from_slice(h(b"ZTxIdSequencHash", &sequences).as_bytes());
             transparent_effects
                 .extend_from_slice(h(b"ZTxIdOutputsHash", &outputs_bytes).as_bytes());
+            transparent_effects.extend_from_slice(h(b"ZTxIdPqTrnspHash", &[0, 0]).as_bytes());
             transparent_effects.extend_from_slice(&0u32.to_le_bytes());
             let transparent_effects = h(b"ZTxIdTranspaH_v7", &transparent_effects);
 
@@ -4487,6 +4488,7 @@ mod v7 {
                 transparent_auth.extend_from_slice(&compact(script.len() as u64));
                 transparent_auth.extend_from_slice(script);
             }
+            transparent_auth.extend_from_slice(h(b"ZTxAuthPqTrnHash", &[]).as_bytes());
             let transparent_auth = h(b"ZTxAuthTransHash", &transparent_auth);
 
             // A.1.2: anchor, proofs, each sighash-info-prefixed spend
@@ -4669,12 +4671,14 @@ mod v7 {
             transparent_effects
                 .extend_from_slice(h(b"ZTxIdSequencHash", &3u32.to_le_bytes()).as_bytes());
             transparent_effects.extend_from_slice(h(b"ZTxIdOutputsHash", &[]).as_bytes());
+            transparent_effects.extend_from_slice(h(b"ZTxIdPqTrnspHash", &[0, 0]).as_bytes());
             transparent_effects.extend_from_slice(&0u32.to_le_bytes());
 
             let mut auth_preimage = Vec::new();
             auth_preimage.extend_from_slice(&sighash_info());
             auth_preimage.extend_from_slice(&compact(1));
             auth_preimage.extend_from_slice(&[0x61]);
+            auth_preimage.extend_from_slice(h(b"ZTxAuthPqTrnHash", &[]).as_bytes());
 
             let mut effects_entry = Vec::new();
             push_tagged(
@@ -4716,6 +4720,7 @@ mod v7 {
             transparent_effects.extend_from_slice(h(b"ZTxIdPrevoutHash", &[]).as_bytes());
             transparent_effects.extend_from_slice(h(b"ZTxIdSequencHash", &[]).as_bytes());
             transparent_effects.extend_from_slice(h(b"ZTxIdOutputsHash", &output_bytes).as_bytes());
+            transparent_effects.extend_from_slice(h(b"ZTxIdPqTrnspHash", &[0, 0]).as_bytes());
 
             let mut effects_entry = Vec::new();
             push_tagged(

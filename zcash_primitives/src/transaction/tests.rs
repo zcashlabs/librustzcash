@@ -324,14 +324,14 @@ fn tx_read_write() {
 fn legacy_v1_to_v3_read_roundtrip() {
     use ::transparent::bundle::{Authorized, Bundle, TxOut};
 
-    let transparent = Bundle {
-        vin: vec![],
-        vout: vec![TxOut::new(
+    let transparent = Bundle::from_parts(
+        vec![],
+        vec![TxOut::new(
             Zatoshis::from_u64(1000).unwrap(),
             Script::default(),
         )],
-        authorization: Authorized,
-    };
+        Authorized,
+    );
 
     for (version, branch_id) in [
         (TxVersion::Sprout(1), BranchId::Sprout),
@@ -371,7 +371,7 @@ fn transaction_size_excludes_absent_shielded_bundles() {
     /// Upper bound on the in-memory size of a [`Transaction`] on 64-bit targets. Shielded
     /// bundles are boxed, so an absent bundle costs one pointer; storing any of them
     /// inline would exceed this bound.
-    const MAX_TRANSACTION_SIZE: usize = 168;
+    const MAX_TRANSACTION_SIZE: usize = 168 + 2 * core::mem::size_of::<Vec<()>>();
     let max_transaction_size = MAX_TRANSACTION_SIZE
         + core::mem::size_of::<
             alloc::collections::BTreeMap<
@@ -660,11 +660,7 @@ fn v7_freeze_rejects_mixed_sapling_spend_anchors() {
 /// slot can hold one.
 #[test]
 fn v7_freeze_rejects_empty_typed_transparent_bundle() {
-    let empty = transparent::Bundle {
-        vin: vec![],
-        vout: vec![],
-        authorization: transparent::Authorized,
-    };
+    let empty = transparent::Bundle::from_parts(vec![], vec![], transparent::Authorized);
 
     let error = v7_data_with_deltas(
         crate::transaction::zip248::ValuePoolDeltas::empty(),
@@ -1044,15 +1040,15 @@ mod v7_balance_tests {
             bundle_with_flags(&test_ironwood_bundle(&mut runner), SPENDS_AND_OUTPUTS),
             ironwood_balance,
         );
-        let transparent = Some(transparent::Bundle {
-            vin: vec![TxIn::from_parts(
+        let transparent = Some(transparent::Bundle::from_parts(
+            vec![TxIn::from_parts(
                 transparent::OutPoint::new([1; 32], 0),
                 Script::default(),
                 u32::MAX,
             )],
-            vout: vec![],
-            authorization: transparent::Authorized,
-        });
+            vec![],
+            transparent::Authorized,
+        ));
         let expiry_height = 100.into();
         if let Some(fee) = fee {
             TransactionData::from_parts_v7(
@@ -1170,8 +1166,8 @@ mod v7_balance_tests {
         let max = Zatoshis::const_from_u64(MAX_MONEY);
         for input_count in [1, 2] {
             for fee in [Some(one), None] {
-                let transparent = Some(transparent::Bundle {
-                    vin: (0..input_count)
+                let transparent = Some(transparent::Bundle::from_parts(
+                    (0..input_count)
                         .map(|index| {
                             TxIn::from_parts(
                                 transparent::OutPoint::new([1; 32], index),
@@ -1180,9 +1176,9 @@ mod v7_balance_tests {
                             )
                         })
                         .collect(),
-                    vout: vec![transparent::TxOut::new(max, Script::default())],
-                    authorization: transparent::Authorized,
-                });
+                    vec![transparent::TxOut::new(max, Script::default())],
+                    transparent::Authorized,
+                ));
                 let result = if let Some(fee) = fee {
                     TransactionData::<Authorized>::from_parts_v7(
                         BranchId::Nu8,
@@ -1250,11 +1246,11 @@ mod v7_balance_tests {
             ),
             Err(TransactionBalanceError::TransparentBalanceMismatch)
         ));
-        let outputs = Some(transparent::Bundle {
-            vin: vec![],
-            vout: vec![transparent::TxOut::new(zip233, Script::default())],
-            authorization: transparent::Authorized,
-        });
+        let outputs = Some(transparent::Bundle::from_parts(
+            vec![],
+            vec![transparent::TxOut::new(zip233, Script::default())],
+            transparent::Authorized,
+        ));
         assert!(matches!(
             TransactionData::<Authorized>::from_parts_v7(
                 BranchId::Nu8,
@@ -1404,15 +1400,15 @@ fn legacy_streaming_writers_borrow_proof_and_scripts() {
             0,
             0u32.into(),
             Zatoshis::ZERO,
-            Some(transparent::Bundle {
-                vin: vec![TxIn::from_parts(
+            Some(transparent::Bundle::from_parts(
+                vec![TxIn::from_parts(
                     transparent::OutPoint::NULL,
                     Script(script::Code(vec![0x51; 253])),
                     u32::MAX,
                 )],
-                vout: vec![],
-                authorization: transparent::Authorized,
-            }),
+                vec![],
+                transparent::Authorized,
+            )),
             None,
             Some(test_sapling_bundle(&mut runner)),
             Some(test_orchard_bundle(&mut runner)),
@@ -2106,7 +2102,7 @@ proptest! {
         let mut expected = Vec::new();
         tx.transparent_bundle().map_or_else(
             super::bytes::LegacyTransparentBundleBytes::default,
-            super::bytes::LegacyTransparentBundleBytes::from,
+            |bundle| super::bytes::LegacyTransparentBundleBytes::try_from(bundle).unwrap(),
         ).write(&mut expected).unwrap();
         prop_assert_eq!(transparent, expected);
     }
@@ -2299,20 +2295,21 @@ pub(crate) fn with_test_transparent_auth(
 ) -> TransactionData<TestUnauthorized> {
     txdata.map_bundles(
         |b| {
-            b.map(|b| transparent::Bundle {
-                vin: b
-                    .vin
-                    .iter()
-                    .map(|vin| {
-                        TxIn::from_parts(
-                            vin.prevout().clone(),
-                            vin.script_sig().clone(),
-                            vin.sequence(),
-                        )
-                    })
-                    .collect(),
-                vout: b.vout,
-                authorization: TestTransparentAuth::new(input_amounts, input_scriptpubkeys),
+            b.map(|b| {
+                transparent::Bundle::from_parts(
+                    b.vin
+                        .iter()
+                        .map(|vin| {
+                            TxIn::from_parts(
+                                vin.prevout().clone(),
+                                vin.script_sig().clone(),
+                                vin.sequence(),
+                            )
+                        })
+                        .collect(),
+                    b.vout,
+                    TestTransparentAuth::new(input_amounts, input_scriptpubkeys),
+                )
             })
         },
         |b| b,
@@ -2376,23 +2373,24 @@ fn zip_0244() {
             .map(Script)
             .collect();
 
-        let test_bundle = txdata.transparent_bundle().map(|b| transparent::Bundle {
-            // we have to do this map/clone to make the types line up, since the
-            // Authorization::ScriptSig type is bound to transparent::Authorized, and we need
-            // it to be bound to TestTransparentAuth.
-            vin: b
-                .vin
-                .iter()
-                .map(|vin| {
-                    TxIn::from_parts(
-                        vin.prevout().clone(),
-                        vin.script_sig().clone(),
-                        vin.sequence(),
-                    )
-                })
-                .collect(),
-            vout: b.vout.clone(),
-            authorization: TestTransparentAuth::new(input_amounts, input_scriptpubkeys),
+        let test_bundle = txdata.transparent_bundle().map(|b| {
+            transparent::Bundle::from_parts(
+                // we have to do this map/clone to make the types line up, since the
+                // Authorization::ScriptSig type is bound to transparent::Authorized, and we need
+                // it to be bound to TestTransparentAuth.
+                b.vin
+                    .iter()
+                    .map(|vin| {
+                        TxIn::from_parts(
+                            vin.prevout().clone(),
+                            vin.script_sig().clone(),
+                            vin.sequence(),
+                        )
+                    })
+                    .collect(),
+                b.vout.clone(),
+                TestTransparentAuth::new(input_amounts, input_scriptpubkeys),
+            )
         });
 
         #[cfg(not(all(feature = "zip-233", zcash_unstable = "zip233")))]
@@ -2676,7 +2674,7 @@ mod v7_signature_digest_vectors {
     const PERSONAL: &[u8; 16] = b"ZcashSigHash_v7_";
     /// The digest prefix length: S.1 through S.6, with one-byte encodings of the bundle
     /// type and variant.
-    const PREFIX_LEN: usize = 1 + 32 + 32 + 32 + 1 + 1;
+    const PREFIX_LEN: usize = 1 + 32 + 32 + 32 + 32 + 1 + 1;
 
     fn scripts() -> [Script; 2] {
         let mut script_1 = SCRIPT[1].to_vec();
@@ -2740,8 +2738,8 @@ mod v7_signature_digest_vectors {
         let ironwood = ironwood.try_map_value_balance(zero_balance).unwrap();
 
         let scripts = scripts();
-        let transparent = transparent::Bundle {
-            vin: (0..2)
+        let transparent = transparent::Bundle::from_parts(
+            (0..2)
                 .map(|i| {
                     TxIn::from_parts(
                         OutPoint::new(PREVOUT_HASH[i], PREVOUT_INDEX[i]),
@@ -2750,12 +2748,12 @@ mod v7_signature_digest_vectors {
                     )
                 })
                 .collect(),
-            vout: vec![transparent::TxOut::new(
+            vec![transparent::TxOut::new(
                 Zatoshis::const_from_u64(2_500),
                 Script::default(),
             )],
-            authorization: transparent::Authorized,
-        };
+            transparent::Authorized,
+        );
 
         let mut vp = zip248::ValuePoolDeltasBuilder::new();
         vp.set(
@@ -2918,6 +2916,14 @@ mod v7_signature_digest_vectors {
         preimage.extend_from_slice(amounts);
         // S.4
         preimage.extend_from_slice(scripts);
+        // S.4b: no PQ inputs in this fixture.
+        preimage.extend_from_slice(
+            Params::new()
+                .hash_length(32)
+                .personal(b"ZTxPqSpentOutHsh")
+                .hash(&[])
+                .as_bytes(),
+        );
         // S.5 and S.6, each `0` as a one-byte compactSize.
         preimage.push(bundle_type);
         preimage.push(0x00);
@@ -3583,18 +3589,18 @@ mod zip248_tests {
                 bundle::{Authorized, Bundle, OutPoint, TxIn, TxOut},
             };
 
-            Bundle {
-                vin: vec![TxIn::from_parts(
+            Bundle::from_parts(
+                vec![TxIn::from_parts(
                     OutPoint::new([1; 32], 2),
                     Script::default(),
                     3,
                 )],
-                vout: vec![TxOut::new(
+                vec![TxOut::new(
                     Zatoshis::from_u64(1000).unwrap(),
                     Script::default(),
                 )],
-                authorization: Authorized,
-            }
+                Authorized,
+            )
         }
 
         /// A transparent bundle with outputs but no inputs, as a coinbase
@@ -3608,14 +3614,14 @@ mod zip248_tests {
                 bundle::{Authorized, Bundle, TxOut},
             };
 
-            Bundle {
-                vin: vec![],
-                vout: vec![TxOut::new(
+            Bundle::from_parts(
+                vec![],
+                vec![TxOut::new(
                     Zatoshis::from_u64(1000).unwrap(),
                     Script::default(),
                 )],
-                authorization: Authorized,
-            }
+                Authorized,
+            )
         }
 
         fn make_v7_with_transparent(
@@ -3855,14 +3861,14 @@ mod zip248_tests {
             )
             .unwrap();
 
-            let transparent = Bundle {
-                vin: vec![],
-                vout: vec![TxOut::new(
+            let transparent = Bundle::from_parts(
+                vec![],
+                vec![TxOut::new(
                     Zatoshis::from_u64(84).unwrap(),
                     Script::default(),
                 )],
-                authorization: TransparentAuthorized,
-            };
+                TransparentAuthorized,
+            );
             let tx = TransactionData::<Authorized>::from_parts_with_value_pool_deltas(
                 TxVersion::V7,
                 BranchId::Nu8,
@@ -4310,6 +4316,7 @@ mod zip248_tests {
             CompactSize::write(&mut effects, 1).unwrap();
             effects.extend_from_slice(&1_000u64.to_le_bytes());
             CompactSize::write(&mut effects, 0).unwrap();
+            effects.extend_from_slice(&[0, 0]); // PQ counts
 
             let transparent = zip248::BundleType::TRANSPARENT;
             let variant = zip248::BundleVariant::DEFAULT;
@@ -4596,14 +4603,14 @@ mod zip248_tests {
                     bundle::{Authorized as TransparentAuthorized, Bundle, TxOut},
                 };
 
-                Bundle {
-                    vin: vec![],
-                    vout: vec![TxOut::new(
+                Bundle::from_parts(
+                    vec![],
+                    vec![TxOut::new(
                         Zatoshis::try_from(coinbase_delta).unwrap(),
                         Script::default(),
                     )],
-                    authorization: TransparentAuthorized,
-                }
+                    TransparentAuthorized,
+                )
             };
 
             let tx = TransactionData::<Authorized>::from_parts_with_value_pool_deltas(
@@ -4874,6 +4881,7 @@ mod zip248_tests {
             CompactSize::write(&mut buf, 1).unwrap();
             buf.extend_from_slice(&1000i64.to_le_bytes());
             CompactSize::write(&mut buf, 0).unwrap();
+            buf.extend_from_slice(&[0, 0]); // PQ counts
             buf
         }
 
@@ -4888,6 +4896,7 @@ mod zip248_tests {
                 buf.extend_from_slice(&1000i64.to_le_bytes());
                 CompactSize::write(&mut buf, 0).unwrap();
             }
+            buf.extend_from_slice(&[0, 0]); // PQ counts
             buf.extend_from_slice(&0u32.to_le_bytes()); // lock_time
             buf
         }
@@ -4964,18 +4973,18 @@ mod zip248_tests {
                 bundle::{Authorized, Bundle, OutPoint, TxIn, TxOut},
             };
 
-            Bundle {
-                vin: vec![TxIn::from_parts(
+            Bundle::from_parts(
+                vec![TxIn::from_parts(
                     OutPoint::new([1; 32], 2),
                     Script::default(),
                     3,
                 )],
-                vout: vec![TxOut::new(
+                vec![TxOut::new(
                     Zatoshis::from_u64(MAX_MONEY).unwrap(),
                     Script::default(),
                 )],
-                authorization: Authorized,
-            }
+                Authorized,
+            )
         }
 
         fn check_both(data: TransactionData<Authorized>, expected: V7ConsensusError) {
@@ -5134,14 +5143,14 @@ mod zip248_tests {
                     ZatBalance::from_i64(1000).unwrap(),
                 )
                 .unwrap();
-            let transparent = ::transparent::bundle::Bundle {
-                vin: vec![],
-                vout: vec![::transparent::bundle::TxOut::new(
+            let transparent = ::transparent::bundle::Bundle::from_parts(
+                vec![],
+                vec![::transparent::bundle::TxOut::new(
                     Zatoshis::const_from_u64(1000),
                     ::transparent::address::Script::default(),
                 )],
-                authorization: ::transparent::bundle::Authorized,
-            };
+                ::transparent::bundle::Authorized,
+            );
             let coinbase = zip248::CoinbaseBundle::from_parts(
                 100.into(),
                 Zatoshis::const_from_u64(1000),
@@ -6567,18 +6576,18 @@ mod v7_byte_digests {
             bundle::{Authorized, Bundle, OutPoint, TxIn, TxOut},
         };
 
-        Bundle {
-            vin: vec![TxIn::from_parts(
+        Bundle::from_parts(
+            vec![TxIn::from_parts(
                 OutPoint::new([1; 32], 2),
                 Script::default(),
                 3,
             )],
-            vout: vec![TxOut::new(
+            vec![TxOut::new(
                 Zatoshis::from_u64(1000).unwrap(),
                 Script::default(),
             )],
-            authorization: Authorized,
-        }
+            Authorized,
+        )
     }
 
     fn typed_v7_tx(
@@ -6689,11 +6698,11 @@ mod v7_byte_digests {
         let original = typed_v7_tx(&mut runner, true, true, true, false);
         for transparent in [
             None,
-            Some(TransparentBundle {
-                vin: vec![],
-                vout: transparent_bundle().vout,
-                authorization: ::transparent::bundle::Authorized,
-            }),
+            Some(TransparentBundle::from_parts(
+                vec![],
+                transparent_bundle().vout,
+                ::transparent::bundle::Authorized,
+            )),
             Some(transparent_bundle()),
         ] {
             let has_inputs = transparent
@@ -6900,11 +6909,11 @@ mod v7_byte_digests {
         ));
 
         let mut empty_bundle = full.clone().into_effects().unwrap();
-        empty_bundle.transparent_bundle = Some(TransparentBundle {
-            vin: vec![],
-            vout: vec![],
-            authorization: ::transparent::bundle::EffectsOnly,
-        });
+        empty_bundle.transparent_bundle = Some(TransparentBundle::from_parts(
+            vec![],
+            vec![],
+            ::transparent::bundle::EffectsOnly,
+        ));
         assert!(matches!(
             Transaction::from_effects(empty_bundle, &()),
             Err(crate::transaction::EffectsTransactionError::InconsistentData(_))
@@ -9862,11 +9871,11 @@ mod version_consistency {
             None,
         );
         assert_eq!(data.check_v7_consensus_rules(), Ok(()));
-        data.transparent_bundle = Some(transparent::Bundle {
-            vin: vec![],
-            vout: vec![],
-            authorization: transparent::Authorized,
-        });
+        data.transparent_bundle = Some(transparent::Bundle::from_parts(
+            vec![],
+            vec![],
+            transparent::Authorized,
+        ));
         assert_eq!(
             data.check_v7_consensus_rules(),
             Err(crate::transaction::V7ConsensusError::EmptyEffectBundle {

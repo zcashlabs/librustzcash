@@ -27,6 +27,8 @@ use {core::marker::PhantomData, zcash_script::Opcode};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
+    /// This builder does not construct PQ spends or outputs.
+    UnsupportedPq,
     /// The provided script contains unsupported opcodes.
     UnsupportedScript,
     InvalidAddress,
@@ -58,6 +60,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
+            Error::UnsupportedPq => write!(f, "PQ data is not supported by this builder"),
             Error::UnsupportedScript => write!(f, "Script contains unsupported opcodes"),
             Error::InvalidAddress => write!(f, "Invalid address"),
             Error::InvalidAmount => write!(f, "Invalid amount"),
@@ -344,16 +347,16 @@ impl<V: fmt::Debug> TransparentBuilder<V> {
         if vin.is_empty() && self.vout.is_empty() {
             None
         } else {
-            Some(Bundle {
+            Some(Bundle::from_parts(
                 vin,
-                vout: self.vout,
-                authorization: Unauthorized {
+                self.vout,
+                Unauthorized {
                     #[cfg(feature = "transparent-inputs")]
                     inputs: self.inputs,
                     #[cfg(not(feature = "transparent-inputs"))]
                     _value: PhantomData,
                 },
-            })
+            ))
         }
     }
 }
@@ -455,6 +458,9 @@ impl<V: Copy + fmt::Debug> TransparentAuthorizingContext<V> for Unauthorized<V> 
 
 impl<V: Copy + fmt::Debug> Bundle<Unauthorized<V>, V> {
     fn check_signing_inputs(&self) -> Result<(), Error> {
+        if self.has_pq() {
+            return Err(Error::UnsupportedPq);
+        }
         #[cfg(feature = "transparent-inputs")]
         {
             if self.vin.len() != self.authorization.inputs.len() {
@@ -481,6 +487,7 @@ impl<V: Copy + fmt::Debug> Bundle<Unauthorized<V>, V> {
     ///
     /// Returns an error without calling `calculate_sighash` if the inputs do not
     /// match the builder's signing records.
+    /// Returns [`Error::UnsupportedPq`] if either PQ list is nonempty.
     #[cfg_attr(not(feature = "transparent-inputs"), allow(unused_variables))]
     pub fn apply_signatures<F>(
         self,
@@ -498,6 +505,7 @@ impl<V: Copy + fmt::Debug> Bundle<Unauthorized<V>, V> {
     /// Returns any signing or callback error instead of a partially signed bundle.
     /// Checks that the inputs match the builder's signing records before calling
     /// `calculate_sighash`.
+    /// Returns [`Error::UnsupportedPq`] if either PQ list is nonempty.
     #[cfg_attr(not(feature = "transparent-inputs"), allow(unused_variables))]
     pub fn try_apply_signatures<F, E>(
         self,
@@ -509,7 +517,6 @@ impl<V: Copy + fmt::Debug> Bundle<Unauthorized<V>, V> {
         E: From<Error>,
     {
         self.check_signing_inputs()?;
-
         #[cfg(feature = "transparent-inputs")]
         let script_sigs = self
             .authorization
@@ -608,9 +615,8 @@ impl<V: Copy + fmt::Debug> Bundle<Unauthorized<V>, V> {
         #[cfg(not(feature = "transparent-inputs"))]
         let script_sigs = core::iter::empty::<Result<script::Component<Opcode>, E>>();
 
-        Ok(Bundle {
-            vin: self
-                .vin
+        Ok(Bundle::from_parts(
+            self.vin
                 .iter()
                 .zip(script_sigs)
                 .map(|(txin, sig)| -> Result<_, E> {
@@ -621,9 +627,9 @@ impl<V: Copy + fmt::Debug> Bundle<Unauthorized<V>, V> {
                     ))
                 })
                 .collect::<Result<_, _>>()?,
-            vout: self.vout,
-            authorization: Authorized,
-        })
+            self.vout,
+            Authorized,
+        ))
     }
 
     /// Prepares the bundle for staged application of external signatures.
@@ -633,6 +639,7 @@ impl<V: Copy + fmt::Debug> Bundle<Unauthorized<V>, V> {
     ///
     /// Returns an error without calling `calculate_sighash` if the inputs do not
     /// match the builder's signing records.
+    /// Returns [`Error::UnsupportedPq`] if either PQ list is nonempty.
     #[cfg(feature = "transparent-inputs")]
     pub fn prepare_transparent_signatures<F>(
         self,
@@ -642,7 +649,6 @@ impl<V: Copy + fmt::Debug> Bundle<Unauthorized<V>, V> {
         F: Fn(SignableInput<V>) -> [u8; 32], // The closure's signature
     {
         self.check_signing_inputs()?;
-
         let sighashes = self
             .authorization
             .inputs
@@ -765,9 +771,8 @@ impl<V: fmt::Debug> TransparentSignatureContext<V> {
             }
         }
 
-        Ok(Bundle {
-            vin: self
-                .original_vin_unauthorized
+        Ok(Bundle::from_parts(
+            self.original_vin_unauthorized
                 .iter()
                 .zip(fully_signed_scripts)
                 .map(|(txin_unauth, sig_script)| {
@@ -778,9 +783,9 @@ impl<V: fmt::Debug> TransparentSignatureContext<V> {
                     )
                 })
                 .collect(),
-            vout: self.original_vout,
-            authorization: Authorized,
-        })
+            self.original_vout,
+            Authorized,
+        ))
     }
 }
 

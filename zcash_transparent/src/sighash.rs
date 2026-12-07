@@ -4,7 +4,7 @@ use getset::Getters;
 
 use crate::{
     address::Script,
-    bundle::{Authorization, Bundle, OutPoint, TxOut},
+    bundle::{Authorization, Bundle, OutPoint, TxOut, pq},
 };
 
 pub const SIGHASH_ALL: u8 = 0x01;
@@ -123,16 +123,23 @@ impl SighashPolicy {
 /// Additional context that is needed to compute signature hashes
 /// for transactions that include transparent inputs or outputs.
 pub trait TransparentAuthorizingContext<V> {
-    /// Previous output identifiers, when available, in input order.
+    /// Returns each spent PQ coin and its outpoint, in PQ input order.
+    ///
+    /// An empty default supports transactions without PQ inputs. A transaction with
+    /// PQ inputs requires all of them, including when a shielded or legacy signer signs.
+    fn pq_inputs(&self) -> Vec<(OutPoint, pq::Output<V>)> {
+        Vec::new()
+    }
+    /// Legacy previous output identifiers, when available, in legacy input order.
     fn input_outpoints(&self) -> Option<Vec<OutPoint>> {
         None
     }
-    /// Returns the list of all transparent input amounts, provided
+    /// Returns the list of legacy transparent input amounts, provided
     /// so that wallets can commit to the transparent input breakdown
     /// without requiring the full data of the previous transactions
     /// providing these inputs.
     fn input_amounts(&self) -> Vec<V>;
-    /// Returns the list of all transparent input scriptPubKeys, provided
+    /// Returns the list of legacy transparent input scriptPubKeys, provided
     /// so that wallets can commit to the transparent input breakdown
     /// without requiring the full data of the previous transactions
     /// providing these inputs.
@@ -145,16 +152,29 @@ pub trait TransparentAuthorizingContext<V> {
 #[derive(Clone, Debug)]
 pub struct TransparentSigningContext<V> {
     inputs: Vec<(OutPoint, TxOut<V>)>,
+    pq_inputs: Vec<(OutPoint, pq::Output<V>)>,
 }
 
 impl<V> TransparentSigningContext<V> {
-    /// Supplies previous outputs and their identifiers in transaction input order.
+    /// Supplies legacy previous outputs and their identifiers in legacy input order.
     pub fn new(inputs: Vec<(OutPoint, TxOut<V>)>) -> Self {
-        Self { inputs }
+        Self {
+            inputs,
+            pq_inputs: Vec::new(),
+        }
+    }
+
+    /// Supplies PQ previous outputs in the independent PQ input order.
+    pub fn with_pq(mut self, inputs: Vec<(OutPoint, pq::Output<V>)>) -> Self {
+        self.pq_inputs = inputs;
+        self
     }
 }
 
 impl<V: Copy> TransparentAuthorizingContext<V> for TransparentSigningContext<V> {
+    fn pq_inputs(&self) -> Vec<(OutPoint, pq::Output<V>)> {
+        self.pq_inputs.clone()
+    }
     fn input_outpoints(&self) -> Option<Vec<OutPoint>> {
         Some(
             self.inputs
@@ -281,11 +301,11 @@ mod tests {
 
     #[test]
     fn signable_input_rejects_out_of_range_index() {
-        let bundle: Bundle<EffectsOnly, u64> = Bundle {
-            vin: vec![TxIn::from_parts(OutPoint::fake(), (), u32::MAX)],
-            vout: vec![],
-            authorization: EffectsOnly,
-        };
+        let bundle: Bundle<EffectsOnly, u64> = Bundle::from_parts(
+            vec![TxIn::from_parts(OutPoint::fake(), (), u32::MAX)],
+            vec![],
+            EffectsOnly,
+        );
         let script = Script::default();
 
         let err =

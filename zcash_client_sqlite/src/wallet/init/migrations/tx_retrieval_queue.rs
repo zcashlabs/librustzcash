@@ -398,14 +398,14 @@ mod tests {
             BranchId::Nu5,
             0,
             12345678.into(),
-            Some(transparent::bundle::Bundle {
-                vin: vec![TxIn::from_parts(OutPoint::fake(), Script::default(), 0)],
-                vout: vec![TxOut::new(
+            Some(transparent::bundle::Bundle::from_parts(
+                vec![TxIn::from_parts(OutPoint::fake(), Script::default(), 0)],
+                vec![TxOut::new(
                     Zatoshis::const_from_u64(10_000),
                     TransparentAddress::PublicKeyHash([7; 20]).script().into(),
                 )],
-                authorization: transparent::bundle::Authorized,
-            }),
+                transparent::bundle::Authorized,
+            )),
             None,
             None,
             None,

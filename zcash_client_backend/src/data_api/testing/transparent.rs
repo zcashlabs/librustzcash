@@ -910,15 +910,15 @@ fn fake_transparent_coinbase_tx(
     value: Zatoshis,
     taddr: &TransparentAddress,
 ) -> Transaction {
-    let coinbase_bundle = Bundle {
-        vin: vec![TxIn::from_parts(
+    let coinbase_bundle = Bundle::from_parts(
+        vec![TxIn::from_parts(
             OutPoint::NULL,
             Script::default(),
             u32::MAX,
         )],
-        vout: vec![TxOut::new(value, taddr.script().into())],
-        authorization: Authorized,
-    };
+        vec![TxOut::new(value, taddr.script().into())],
+        Authorized,
+    );
 
     TransactionData::<zcash_primitives::transaction::Authorized>::from_parts(
         TxVersion::V5,
@@ -2580,17 +2580,17 @@ fn fake_transparent_payment_tx(
     value: Zatoshis,
     taddr: &TransparentAddress,
 ) -> Transaction {
-    let bundle = Bundle {
-        vin: if vin.is_empty() {
+    let bundle = Bundle::from_parts(
+        if vin.is_empty() {
             vec![TxIn::from_parts(OutPoint::fake(), Script::default(), 0)]
         } else {
             vin.iter()
                 .map(|outpoint| TxIn::from_parts(outpoint.clone(), Script::default(), 0))
                 .collect()
         },
-        vout: vec![TxOut::new(value, taddr.script().into())],
-        authorization: Authorized,
-    };
+        vec![TxOut::new(value, taddr.script().into())],
+        Authorized,
+    );
 
     TransactionData::<zcash_primitives::transaction::Authorized>::from_parts(
         TxVersion::V5,

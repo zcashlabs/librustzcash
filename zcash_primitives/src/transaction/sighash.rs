@@ -37,8 +37,8 @@ pub enum SignableInput<'a> {
 
 /// The bundle-defined context of a [ZIP 248 variant 0] signature.
 ///
-/// Every variant 0 signature commits to the whole transaction and to the amounts and
-/// `scriptPubKey`s of all transparent inputs; the context additionally identifies the
+/// Every variant 0 signature commits to the whole transaction and each spent
+/// transparent coin's value and spending conditions; the context additionally identifies the
 /// signature's position within its bundle. Binding signatures have an empty context.
 ///
 /// [ZIP 248 variant 0]: https://zips.z.cash/zip-0248#variant-0-signature-digest
@@ -50,6 +50,12 @@ pub enum V7SignatureContext<'a> {
     /// Digest computation requires `SIGHASH_ALL`. The digest does not commit to
     /// the hash-type byte, so verifiers must also check the byte on each signature.
     Transparent(transparent::sighash::SignableInput<'a, Zatoshis>),
+    /// The PQ input at `index` in the independent PQ input list.
+    ///
+    /// Its spent coin comes from the validated signing context, not from the caller.
+    /// The resulting digest is embedded in the PQ protocol's network-separated
+    /// signing message; it is not itself the message signed by Bonsai.
+    Pq { index: usize },
     /// The Sapling Spend at `index`, which must be its position in the bundle's Spend
     /// vector.
     SaplingSpend { index: usize },
@@ -71,7 +77,9 @@ impl V7SignatureContext<'_> {
     /// Returns the bundle type whose signature this context describes.
     pub(crate) fn bundle_type(&self) -> BundleType {
         match self {
-            V7SignatureContext::Transparent(_) => BundleType::TRANSPARENT,
+            V7SignatureContext::Transparent(_) | V7SignatureContext::Pq { .. } => {
+                BundleType::TRANSPARENT
+            }
             V7SignatureContext::SaplingSpend { .. } | V7SignatureContext::SaplingBinding => {
                 BundleType::SAPLING
             }
@@ -89,7 +97,8 @@ impl V7SignatureContext<'_> {
     pub(crate) fn index(&self) -> Option<usize> {
         match self {
             V7SignatureContext::Transparent(input) => Some(*input.index()),
-            V7SignatureContext::SaplingSpend { index }
+            V7SignatureContext::Pq { index }
+            | V7SignatureContext::SaplingSpend { index }
             | V7SignatureContext::OrchardAction { index }
             | V7SignatureContext::IronwoodAction { index } => Some(*index),
             V7SignatureContext::SaplingBinding
@@ -255,7 +264,7 @@ impl AsRef<[u8; 32]> for SignatureHash {
 pub struct PrecomputedSighashData<A: Authorization> {
     tx: TransactionData<A>,
     tx_digests: TxDigests<Blake2bHash>,
-    /// The digests of the transparent input amounts and `scriptPubKey`s. This is `Some`
+    /// The digests of legacy input amounts and `scriptPubKey`s and spent PQ coins. This is `Some`
     /// for every version 7 transaction (including empty input lists), and for earlier
     /// ZIP 244 transactions with non-coinbase transparent inputs.
     transparent_inputs_digests: Option<TransparentInputsDigests>,
@@ -369,6 +378,13 @@ impl<A: Authorization> PrecomputedSighashData<A> {
         let inputs = match tx.transparent_bundle() {
             Some(bundle) => TransparentInputsDigests::for_bundle(tx.version, bundle, context),
             None => {
+                let pq_coins = context.pq_inputs().len();
+                if pq_coins != 0 {
+                    return Err(Zip244Error::Digest(V7DigestError::MissingPqInputContext {
+                        expected: 0,
+                        actual: pq_coins,
+                    }));
+                }
                 let amounts = context.input_amounts().len();
                 let scripts = context.input_scriptpubkeys().len();
                 if amounts != 0 || scripts != 0 {
@@ -479,6 +495,7 @@ impl<A: Authorization> PrecomputedSighashData<A> {
                 unreachable!("V7 precomputation populates both caches");
             };
             return Ok(SignatureHash(v7_signature_hash_precomputed(
+                &self.tx,
                 bundle,
                 context,
                 index,
@@ -574,6 +591,10 @@ impl<A: Authorization> PrecomputedSighashData<A> {
                     .transparent_bundle()
                     .map(|b| (V7EffectBundleBytes::TRANSPARENT_ID, b.vin.len()))
             }
+            V7SignatureContext::Pq { .. } => self
+                .tx
+                .transparent_bundle()
+                .map(|b| (V7EffectBundleBytes::TRANSPARENT_ID, b.pq_inputs().len())),
             V7SignatureContext::SaplingSpend { .. } | V7SignatureContext::SaplingBinding => self
                 .tx
                 .sapling_bundle()
@@ -895,15 +916,15 @@ mod context_tests {
             0,
             0.into(),
             ValuePoolDeltas::empty(),
-            Some(Bundle {
-                vin: vec![TxIn::from_parts(
+            Some(Bundle::from_parts(
+                vec![TxIn::from_parts(
                     outpoint.clone(),
                     Script::default(),
                     u32::MAX,
                 )],
-                vout: Vec::new(),
-                authorization: transparent::bundle::Authorized,
-            }),
+                Vec::new(),
+                transparent::bundle::Authorized,
+            )),
             None,
             None,
             None,
@@ -948,18 +969,18 @@ mod context_tests {
             SighashType::SINGLE_ANYONECANPAY,
         ];
         let script = Script::default();
-        let bundle = Bundle {
-            vin: (0..2)
+        let bundle = Bundle::from_parts(
+            (0..2)
                 .map(|index| {
                     TxIn::from_parts(OutPoint::new([1; 32], index), Script::default(), u32::MAX)
                 })
                 .collect(),
-            vout: vec![transparent::bundle::TxOut::new(
+            vec![transparent::bundle::TxOut::new(
                 Zatoshis::ZERO,
                 script.clone(),
             )],
-            authorization: transparent::bundle::Authorized,
-        };
+            transparent::bundle::Authorized,
+        );
         for (version, branch) in [
             (TxVersion::V4, BranchId::Canopy),
             (TxVersion::V5, BranchId::Nu6),
@@ -1028,11 +1049,11 @@ mod context_tests {
         let previous_script = Script(zcash_script::script::Code(vec![0x51]));
         let other_script = Script::default();
         let previous_value = Zatoshis::const_from_u64(10);
-        let bundle = Bundle {
-            vin: vec![TxIn::from_parts(outpoint.clone(), Script::default(), 10)],
-            vout: Vec::new(),
-            authorization: transparent::bundle::Authorized,
-        };
+        let bundle = Bundle::from_parts(
+            vec![TxIn::from_parts(outpoint.clone(), Script::default(), 10)],
+            Vec::new(),
+            transparent::bundle::Authorized,
+        );
         for (version, branch) in [
             (TxVersion::V5, BranchId::Nu6),
             (TxVersion::V7, BranchId::Nu8),
@@ -1092,10 +1113,11 @@ mod context_tests {
                 );
             }
             for (outpoint, sequence) in [(OutPoint::new([2; 32], 3), 10), (outpoint.clone(), 11)] {
-                let wrong_source = Bundle {
-                    vin: vec![TxIn::from_parts(outpoint, Script::default(), sequence)],
-                    ..bundle.clone()
-                };
+                let wrong_source = Bundle::from_parts(
+                    vec![TxIn::from_parts(outpoint, Script::default(), sequence)],
+                    bundle.vout.clone(),
+                    bundle.authorization,
+                );
                 let context = SignableInput::transparent(
                     version,
                     sign(
@@ -1154,15 +1176,15 @@ mod context_tests {
 
     #[test]
     fn v7_rejects_legacy_contexts_without_disclosing_input_data() {
-        let bundle = Bundle {
-            vin: vec![TxIn::from_parts(
+        let bundle = Bundle::from_parts(
+            vec![TxIn::from_parts(
                 OutPoint::fake(),
                 Script::default(),
                 u32::MAX,
             )],
-            vout: Vec::new(),
-            authorization: transparent::bundle::Authorized,
-        };
+            Vec::new(),
+            transparent::bundle::Authorized,
+        );
         let tx = TransactionData::<Authorized>::from_parts_with_value_pool_deltas(
             TxVersion::V7,
             BranchId::Nu8,
@@ -1231,15 +1253,15 @@ mod context_tests {
             0,
             0.into(),
             ValuePoolDeltas::empty(),
-            Some(Bundle {
-                vin: vec![TxIn::from_parts(
+            Some(Bundle::from_parts(
+                vec![TxIn::from_parts(
                     OutPoint::NULL,
                     Script::default(),
                     u32::MAX,
                 )],
-                vout: Vec::new(),
-                authorization: transparent::bundle::Authorized,
-            }),
+                Vec::new(),
+                transparent::bundle::Authorized,
+            )),
             None,
             None,
             None,
@@ -1279,6 +1301,7 @@ mod context_tests {
         // The fixture has no Sapling bundle, so exercise the digest encoder only.
         assert_eq!(
             v7_signature_hash_precomputed(
+                data.tx(),
                 V7EffectBundleBytes::SAPLING_ID,
                 &V7SignatureContext::SaplingBinding,
                 None,

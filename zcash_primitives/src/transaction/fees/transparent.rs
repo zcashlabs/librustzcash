@@ -8,7 +8,7 @@ use crate::transaction::{
 };
 use transparent::{
     address::Script,
-    bundle::{OutPoint, TxOut},
+    bundle::{Authorized, OutPoint, TxOut, pq},
 };
 use zcash_protocol::value::Zatoshis;
 use zcash_script::{script, solver};
@@ -35,6 +35,15 @@ pub enum InputSize {
 impl InputSize {
     /// An `InputSize` corresponding to the upper bound on the size of a P2PKH input used by ZIP 317.
     pub const STANDARD_P2PKH: InputSize = InputSize::Known(P2PKH_STANDARD_INPUT_SIZE);
+}
+
+impl From<&pq::Input<Authorized>> for InputSize {
+    /// Counts the outpoint, sequence, variant-0 sighash info, and length-prefixed script.
+    fn from(input: &pq::Input<Authorized>) -> Self {
+        /// The effecting outpoint (36), sequence (4), and sighash info (2).
+        const FIXED_PQ_INPUT_BYTES: usize = 36 + 4 + 2;
+        Self::Known(FIXED_PQ_INPUT_BYTES + script_serialized_size(input.script_sig()))
+    }
 }
 
 /// Maximum size of a DER-encoded ECDSA signature (72 bytes) plus one SIGHASH type byte.

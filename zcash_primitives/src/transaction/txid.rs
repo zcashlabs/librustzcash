@@ -46,6 +46,10 @@ const ZCASH_SAPLING_HASH_PERSONALIZATION: &[u8; 16] = b"ZTxIdSaplingHash";
 
 // TxId transparent level 2 node personalization
 const ZCASH_PREVOUTS_HASH_PERSONALIZATION: &[u8; 16] = b"ZTxIdPrevoutHash";
+/// ZIP 248 commitment to the serialized PQ effecting lists.
+const ZCASH_PQ_EFFECTS_PERSONALIZATION: &[u8; 16] = b"ZTxIdPqTrnspHash";
+/// ZIP 248 commitment to the PQ authorizing records.
+const ZCASH_PQ_AUTH_PERSONALIZATION: &[u8; 16] = b"ZTxAuthPqTrnHash";
 const ZCASH_SEQUENCE_HASH_PERSONALIZATION: &[u8; 16] = b"ZTxIdSequencHash";
 const ZCASH_OUTPUTS_HASH_PERSONALIZATION: &[u8; 16] = b"ZTxIdOutputsHash";
 
@@ -778,6 +782,15 @@ pub(crate) fn hash_v7_transparent_auth(
                 .expect("infallible");
             write_script(&mut h, txin.script_sig()).expect("infallible");
         }
+        if bundle.has_inputs() {
+            let mut pq = hasher(ZCASH_PQ_AUTH_PERSONALIZATION);
+            for input in bundle.pq_inputs() {
+                pq.write_all(super::zip248::V7_SIGHASH_V0_INFO_WIRE)
+                    .expect("infallible");
+                write_script(&mut pq, input.script_sig()).expect("infallible");
+            }
+            h.write_all(pq.finalize().as_bytes()).expect("infallible");
+        }
     }
     h.finalize()
 }
@@ -985,12 +998,17 @@ pub(crate) fn transparent_digests_bytes(
             .expect("validated transparent output encodes to the hasher");
     }
 
+    let mut pq = hasher(ZCASH_PQ_EFFECTS_PERSONALIZATION);
+    bundle
+        .write_pq(&mut pq)
+        .expect("writing to a hasher is infallible");
     TransparentDigests::from_parts(
         prevouts.finalize(),
         sequences.finalize(),
         outputs.finalize(),
     )
-    .with_lock_time((!bundle.inputs().is_empty()).then_some(bundle.lock_time()))
+    .with_pq_effects(pq.finalize())
+    .with_lock_time(bundle.has_inputs().then_some(bundle.lock_time()))
 }
 
 /// [ZIP 248 §T.3.0](https://zips.z.cash/zip-0248#t-3-0-transparent_effects_digest)
@@ -1005,6 +1023,17 @@ fn hash_v7_transparent_effects(digests: &TransparentDigests<Blake2bHash>) -> Bla
     h.write_all(digests.prevouts_digest.as_bytes()).unwrap();
     h.write_all(digests.sequence_digest.as_bytes()).unwrap();
     h.write_all(digests.outputs_digest.as_bytes()).unwrap();
+    h.write_all(
+        digests
+            .pq_effects_digest
+            .unwrap_or_else(|| {
+                let mut pq = hasher(ZCASH_PQ_EFFECTS_PERSONALIZATION);
+                pq.write_all(&[0, 0]).expect("infallible");
+                pq.finalize()
+            })
+            .as_bytes(),
+    )
+    .unwrap();
     if let Some(lock_time) = digests.lock_time {
         h.write_u32_le(lock_time).unwrap();
     }
@@ -1095,6 +1124,14 @@ pub(crate) fn hash_v7_transparent_auth_bytes(bundle: &TransparentAuthBytes) -> B
             .write(&mut h)
             .expect("validated transparent script encodes to the hasher");
     }
+    let mut pq = hasher(ZCASH_PQ_AUTH_PERSONALIZATION);
+    for input in bundle.pq_inputs() {
+        input
+            .write(&mut pq)
+            .expect("writing to a hasher is infallible");
+    }
+    h.write_all(pq.finalize().as_bytes())
+        .expect("writing to a hasher is infallible");
     h.finalize()
 }
 
@@ -1225,7 +1262,19 @@ impl<A: Authorization> TransactionDigest<A> for TxIdDigester {
         transparent_bundle.map(|bundle| {
             let digests = transparent_digests(bundle);
             if version == TxVersion::V7 {
-                return digests.with_lock_time((!bundle.vin.is_empty()).then_some(lock_time));
+                let mut pq = hasher(ZCASH_PQ_EFFECTS_PERSONALIZATION);
+                zcash_encoding::Vector::write(&mut pq, bundle.pq_inputs(), |mut w, input| {
+                    write_outpoint(&mut w, input.prevout())?;
+                    w.write_all(&input.sequence().to_le_bytes())
+                })
+                .expect("writing to a hasher is infallible");
+                zcash_encoding::Vector::write(&mut pq, bundle.pq_outputs(), |w, output| {
+                    super::bytes::PqOutputBytes::from(output).write(w)
+                })
+                .expect("writing to a hasher is infallible");
+                return digests
+                    .with_pq_effects(pq.finalize())
+                    .with_lock_time(bundle.has_inputs().then_some(lock_time));
             }
             digests
         })
@@ -1701,7 +1750,7 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
             (
                 digest,
                 transparent_bundle
-                    .filter(|b| !b.vin.is_empty())
+                    .filter(|b| b.has_inputs())
                     .map(|_| digest),
             )
         } else {
@@ -1907,15 +1956,15 @@ mod digest_path_tests {
 
     #[test]
     fn transparent_auth_digest_selects_only_the_transaction_version() {
-        let bundle = Bundle {
-            vin: vec![TxIn::from_parts(
+        let bundle = Bundle::from_parts(
+            vec![TxIn::from_parts(
                 OutPoint::new([1; 32], 0),
                 Script::default(),
                 u32::MAX,
             )],
-            vout: vec![],
-            authorization: ::transparent::bundle::Authorized,
-        };
+            vec![],
+            ::transparent::bundle::Authorized,
+        );
         for version in [TxVersion::V5, TxVersion::V6] {
             let (legacy, v7) =
                 BlockTxCommitmentDigester.digest_transparent(version, Some(&bundle), 0);
@@ -2074,11 +2123,11 @@ mod digest_path_tests {
             0,
             0.into(),
             ValuePoolDeltas::empty(),
-            Some(Bundle {
-                vin: vec![],
-                vout: vec![TxOut::new(Zatoshis::ZERO, Script::default())],
-                authorization: ::transparent::bundle::Authorized,
-            }),
+            Some(Bundle::from_parts(
+                vec![],
+                vec![TxOut::new(Zatoshis::ZERO, Script::default())],
+                ::transparent::bundle::Authorized,
+            )),
             None,
             None,
             None,

@@ -251,11 +251,11 @@ pub(crate) fn build_transparent_bundle(
         return Err(Error::UnexpectedInputs);
     }
 
-    Ok(Bundle {
-        vin: vec![coinbase_input(height, miner_data)?],
-        vout: builder.outputs().to_vec(),
-        authorization: Coinbase,
-    })
+    Ok(Bundle::from_parts(
+        vec![coinbase_input(height, miner_data)?],
+        builder.outputs().to_vec(),
+        Coinbase,
+    ))
 }
 
 #[cfg(test)]
@@ -396,11 +396,7 @@ mod tests {
     }
 
     fn bundle(vin: Vec<TxIn<Authorized>>) -> Bundle<Authorized, Zatoshis> {
-        Bundle {
-            vin,
-            vout: vec![],
-            authorization: Authorized,
-        }
+        Bundle::from_parts(vin, vec![], Authorized)
     }
 
     fn input(prevout: OutPoint) -> TxIn<Authorized> {

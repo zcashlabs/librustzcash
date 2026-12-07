@@ -80,11 +80,11 @@ impl<V: Copy + Debug> super::Bundle<V> {
         Ok(if vin.is_empty() && vout.is_empty() {
             None
         } else {
-            Some(crate::bundle::Bundle {
+            Some(crate::bundle::Bundle::from_parts(
                 vin,
                 vout,
-                authorization: bundle_auth(self)?,
-            })
+                bundle_auth(self)?,
+            ))
         })
     }
 }

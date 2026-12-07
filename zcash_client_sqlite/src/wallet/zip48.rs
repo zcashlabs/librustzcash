@@ -692,15 +692,15 @@ pub(crate) mod tests {
         // A mined transaction from someone else pays the last address of the external window.
         let height = tip + 1;
         let branch_id = BranchId::for_height(st.network(), height);
-        let transparent_bundle = Some(Bundle {
-            vin: vec![TxIn::from_parts(
+        let transparent_bundle = Some(Bundle::from_parts(
+            vec![TxIn::from_parts(
                 FOREIGN_OUTPOINT,
                 Script::default(),
                 u32::MAX,
             )],
-            vout: vec![TxOut::new(RECEIVED_VALUE, address.script().into())],
-            authorization: Authorized,
-        });
+            vec![TxOut::new(RECEIVED_VALUE, address.script().into())],
+            Authorized,
+        ));
         let data = match TxVersion::suggested_for_branch(branch_id) {
             TxVersion::V7 => TransactionData::from_parts_v7(
                 branch_id,
