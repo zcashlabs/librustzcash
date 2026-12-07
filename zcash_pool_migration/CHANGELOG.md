@@ -10,8 +10,35 @@ and this library adheres to Rust's notion of
 ### Added
 - `zcash_pool_migration::engine::MigrationTransaction::orchard_change`
 - `zcash_pool_migration::state::TransactionStatus::orchard_change`
+- `zcash_pool_migration::pools` module:
+  - `crossing::{Crossing, OrchardToIronwood}`
+  - `shape::BundleShape`
+  - Under the `orchard` feature:
+    - `Pool`, `Spendable`, `Receivable`
+    - `crossing::{SourceKey, SourceNote, DestinationKey}`
+    - `orchard_family::{Orchard, Ironwood}`
+- `zcash_pool_migration::engine::MigrationBackend::Crossing`
+- `zcash_pool_migration::engine::MigrationCrypto::destination_key`
+- `zcash_pool_migration::engine::CommitError::NoDestinationViewingKey`
+- `zcash_pool_migration::engine::RebuildError::NoDestinationViewingKey`
 
 ### Changed
+- `zcash_pool_migration::engine::MigrationBackend` has an associated type `Crossing`;
+  implementations set it to `zcash_pool_migration::pools::crossing::OrchardToIronwood`.
+- `zcash_pool_migration::engine::MigrationBackend::spendable_orchard_note_values` has been
+  renamed to `spendable_source_note_values`.
+- `zcash_pool_migration::engine::MigrationCrypto` is now a subtrait of `MigrationBackend`, and
+  no longer has its own `Error` associated type: it uses the `MigrationBackend` one.
+  - `orchard_fvk` has been renamed to `source_key`, and returns the crossing's
+    `SourceKey`.
+  - `resolve_wallet_note` returns the crossing's `SourceNote`.
+  - Implementations must also provide `destination_key`; for `OrchardToIronwood`, it returns
+    the same Orchard full viewing key as `source_key`.
+- `zcash_pool_migration::engine::{CommitError, RebuildError}::NoOrchardViewingKey` have been
+  renamed to `NoSourceViewingKey`.
+- The planning, commit, and rebuild functions of `zcash_pool_migration::engine` require
+  `Crossing = OrchardToIronwood` of their backend, in place of the former
+  `MigrationCrypto<Error = <B as MigrationBackend>::Error>` bound.
 - `zcash_pool_migration::engine::MigrationTransaction::from_parts` takes an additional
   `orchard_change: Option<Zatoshis>` last argument, the value the transaction returns to
   the Orchard pool as change (`None` for a transaction that produces none).
