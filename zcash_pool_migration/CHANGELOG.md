@@ -13,6 +13,8 @@ and this library adheres to Rust's notion of
 - `zcash_pool_migration::state::TransactionStatus::orchard_change`
 
 ### Changed
+- `zcash_pool_migration::pczt_txid::{pczt_txid, stored_pczt_txid}` support V7
+  PCZTs and derive their transaction IDs as specified by [ZIP 248](https://zips.z.cash/zip-0248).
 - `zcash_pool_migration::engine::MigrationTransaction::from_parts` takes an additional
   `orchard_change: Option<Zatoshis>` last argument, the value the transaction returns to
   the Orchard pool as change (`None` for a transaction that produces none).
