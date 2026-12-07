@@ -19,6 +19,7 @@ and this library adheres to Rust's notion of
     - `orchard_family::{Orchard, Ironwood}`
 - `zcash_pool_migration::engine::MigrationBackend::Crossing`
 - `zcash_pool_migration::engine::PoolMigrationRead::Crossing`
+- `zcash_pool_migration::engine::MigrationProver::Crossing`
 - `zcash_pool_migration::engine::MigrationCrypto::destination_key`
 - `zcash_pool_migration::engine::CommitError::NoDestinationViewingKey`
 - `zcash_pool_migration::engine::RebuildError::NoDestinationViewingKey`
@@ -44,6 +45,10 @@ and this library adheres to Rust's notion of
   crossing of the migrations the store holds; implementations set it to
   `zcash_pool_migration::pools::crossing::OrchardToIronwood`. The commit functions of
   `zcash_pool_migration::engine` require it of their backend's store.
+- `zcash_pool_migration::engine::MigrationProver` has an associated type `Crossing`, the
+  crossing whose transactions the prover proves; implementations set it to
+  `zcash_pool_migration::pools::crossing::OrchardToIronwood`.
+  `zcash_pool_migration::engine::{prove_transfer, prove_preparation}` require it.
 - `zcash_pool_migration::engine::MigrationTransaction::from_parts` takes an additional
   `orchard_change: Option<Zatoshis>` last argument, the value the transaction returns to
   the Orchard pool as change (`None` for a transaction that produces none).
