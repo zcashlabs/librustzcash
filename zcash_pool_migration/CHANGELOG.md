@@ -15,7 +15,7 @@ and this library adheres to Rust's notion of
   - `shape::BundleShape`
   - Under the `orchard` feature:
     - `Pool`, `Spendable`, `Receivable`
-    - `crossing::{SourceKey, SourceNote, DestinationKey}`
+    - `crossing::{SourceKey, SourceNote, SourceSpendingKey, DestinationKey}`
     - `orchard_family::{Orchard, Ironwood}`
 - `zcash_pool_migration::engine::MigrationBackend::Crossing`
 - `zcash_pool_migration::engine::PoolMigrationRead::Crossing`
