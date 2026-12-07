@@ -6458,6 +6458,10 @@ mod tests {
     use rusqlite::{Connection, named_params};
     use sapling::zip32::ExtendedSpendingKey;
     use secrecy::{ExposeSecret, Secret, SecretVec};
+    use transparent::{
+        address::Script,
+        bundle::{Authorized as TransparentAuthorized, Bundle as TransparentBundle, OutPoint, pq},
+    };
     use uuid::Uuid;
     use zcash_client_backend::{
         data_api::{
@@ -7284,6 +7288,41 @@ mod tests {
                 fallback_height,
             )?;
         }
+    }
+
+    #[test]
+    fn parse_tx_returns_stored_v7_pq_lists() {
+        let transparent = TransparentBundle::from_parts(vec![], vec![], TransparentAuthorized)
+            .with_pq(
+                vec![pq::Input::new(OutPoint::new([1; 32], 2), Script::default(), 3).unwrap()],
+                vec![pq::Output::new(
+                    Zatoshis::const_from_u64(1000),
+                    pq::Protocol::Bonsai,
+                    pq::Commitment::from_bytes([4; pq::COMMITMENT_BYTES]),
+                )],
+            );
+        let tx = TransactionData::from_parts_v7(
+            BranchId::Nu8,
+            5,
+            BlockHeight::from_u32(100),
+            ZatBalance::zero(),
+            Zatoshis::ZERO,
+            Zatoshis::ZERO,
+            Some(transparent),
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .freeze()
+        .unwrap();
+        check_parse_tx_returns_stored_tx(
+            &tx,
+            BlockHeight::from_u32(1),
+            BlockHeight::from_u32(2),
+            BlockHeight::from_u32(3),
+        )
+        .unwrap();
     }
 
     #[test]
