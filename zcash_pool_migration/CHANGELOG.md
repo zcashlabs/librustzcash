@@ -11,6 +11,7 @@ and this library adheres to Rust's notion of
 - `zcash_pool_migration::engine::MigrationTransaction::orchard_change`
 - `zcash_pool_migration::state::TransactionStatus::orchard_change`
 - `zcash_pool_migration::pools` module:
+  - `binding::BindingTime`
   - `crossing::{Crossing, OrchardToIronwood}`
   - `shape::BundleShape`
   - Under the `orchard` feature:
@@ -24,6 +25,7 @@ and this library adheres to Rust's notion of
   `test-dependencies` and `orchard` features)
 - `zcash_pool_migration::engine::MigrationCrypto::destination_key`
 - `zcash_pool_migration::engine::CommitError::NoDestinationViewingKey`
+- `zcash_pool_migration::engine::CommitError::UnboundSpend`
 - `zcash_pool_migration::engine::RebuildError::NoDestinationViewingKey`
 
 ### Changed
