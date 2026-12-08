@@ -409,7 +409,7 @@ impl Parameters for TestNetwork {
             NetworkUpgrade::Nu6_2 => Some(BlockHeight(4_052_000)),
             NetworkUpgrade::Nu6_3 => Some(BlockHeight(4_134_000)),
             NetworkUpgrade::Nu7 => Some(BlockHeight(4_465_026)),
-            NetworkUpgrade::Nu8 => None,
+            NetworkUpgrade::Nu8 => Some(BlockHeight(4_726_000)),
             #[cfg(zcash_unstable = "nutachyon")]
             NetworkUpgrade::NuTachyon => None,
         }
@@ -1093,8 +1093,8 @@ mod spacing_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        BlockHeight, BranchId, MAIN_NETWORK, NetworkUpgrade, Parameters, UPGRADES_IN_ORDER,
-        default_tx_expiry_delta,
+        BlockHeight, BranchId, MAIN_NETWORK, NetworkUpgrade, Parameters, TEST_NETWORK,
+        UPGRADES_IN_ORDER, default_tx_expiry_delta,
     };
 
     /// Each consensus branch gets the default expiry delta that [ZIP 203] or [ZIP 218] specifies
@@ -1231,6 +1231,26 @@ mod tests {
         assert_eq!(u32::from(BranchId::Nu8), NU8_BRANCH_ID);
         assert_eq!(NetworkUpgrade::Nu8.branch_id(), BranchId::Nu8);
         assert_eq!(BranchId::Nu8.network_upgrade(), Some(NetworkUpgrade::Nu8));
+    }
+
+    #[test]
+    fn nu8_activates_on_testnet_only() {
+        /// The NU8 activation height on Testnet.
+        const TESTNET_NU8_HEIGHT: BlockHeight = BlockHeight(4_726_000);
+
+        assert_eq!(MAIN_NETWORK.activation_height(NetworkUpgrade::Nu8), None);
+        assert_eq!(
+            TEST_NETWORK.activation_height(NetworkUpgrade::Nu8),
+            Some(TESTNET_NU8_HEIGHT),
+        );
+        assert_eq!(
+            BranchId::for_height(&TEST_NETWORK, TESTNET_NU8_HEIGHT - 1),
+            BranchId::Nu7,
+        );
+        assert_eq!(
+            BranchId::for_height(&TEST_NETWORK, TESTNET_NU8_HEIGHT),
+            BranchId::Nu8,
+        );
     }
 
     #[test]

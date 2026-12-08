@@ -16,8 +16,9 @@ workspace.
   OVERWINTER_DEFAULT_TX_EXPIRY_DELTA, BLOSSOM_DEFAULT_TX_EXPIRY_DELTA,
   NU7_DEFAULT_TX_EXPIRY_DELTA}`
 - `zcash_protocol::zip318::REFERENCE_BLOCK_SPACING`
-- `zcash_protocol::consensus::{NetworkUpgrade::Nu8, BranchId::Nu8}`. NU8 has
-  no activation height on `MainNetwork` or `TestNetwork`.
+- `zcash_protocol::consensus::{NetworkUpgrade::Nu8, BranchId::Nu8}`. NU8
+  activates on `TestNetwork` at height 4,726,000 and has no activation height
+  on `MainNetwork`.
 - `zcash_protocol::local_consensus::LocalNetwork::nu8`
 
 ### Changed
