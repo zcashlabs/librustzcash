@@ -232,3 +232,11 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(zcash_unstable, values("nutachyon", "zip233"))',
   'cfg(live_network_tests)',
 ] }
+
+[patch.crates-io]
+# Neither of these revisions is in a release yet. At its revision, each crate
+# overrides `Hashable::combine_pairs`, so that one call for many pairs takes
+# less time than a call to `Hashable::combine` for each pair.
+# Remove each entry once a release of the crate contains its revision.
+orchard = { git = "https://github.com/zcash/orchard.git", rev = "de18ce1801ca0ca21339776ae78f7be155f3cb58" }
+sapling-crypto = { git = "https://github.com/zcash/sapling-crypto.git", rev = "c547c73f510de0f053c0f746eae765b9230ffe1e" }
