@@ -798,6 +798,12 @@ pub(crate) mod tests {
         testing::pool::transparent_payment_to_pq_p2sh_receiver_is_an_error()
     }
 
+    #[cfg(zcash_unstable = "nu8")]
+    #[test]
+    fn proposal_to_pq_p2sh_only_address_is_unsupported() {
+        testing::pool::proposal_to_pq_p2sh_only_address_is_unsupported()
+    }
+
     #[test]
     fn create_to_address_respects_recipient_expiry() {
         testing::pool::create_to_address_respects_recipient_expiry::<OrchardPoolTester>()

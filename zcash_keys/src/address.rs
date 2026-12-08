@@ -54,6 +54,59 @@ impl fmt::Display for PruneError {
 #[cfg(feature = "std")]
 impl std::error::Error for PruneError {}
 
+/// The transparent receiver of a [`UnifiedAddress`].
+///
+/// A Unified Address holds at most one transparent receiver. Under the draft ZIP
+/// *Post-Quantum Transparent Protocol*, a Unified Address that holds a post-quantum P2SH
+/// receiver holds no P2PKH or P2SH receiver.
+// TODO(zcash/zips#1518): Link the ZIP once it has a number, and drop "draft".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransparentReceiver {
+    /// A P2PKH or P2SH receiver. A sender pays this receiver with a legacy transparent
+    /// output.
+    Legacy(TransparentAddress),
+    /// A post-quantum P2SH receiver. A sender pays this receiver with a post-quantum
+    /// output of format 0.
+    #[cfg(zcash_unstable = "nu8")]
+    PqP2sh(unified::PqP2shReceiver),
+}
+
+impl TransparentReceiver {
+    /// Returns the P2PKH or P2SH address of this receiver, or `None` for a post-quantum
+    /// P2SH receiver.
+    pub fn legacy(&self) -> Option<&TransparentAddress> {
+        match self {
+            TransparentReceiver::Legacy(addr) => Some(addr),
+            #[cfg(zcash_unstable = "nu8")]
+            TransparentReceiver::PqP2sh(_) => None,
+        }
+    }
+
+    /// Returns the typecode of the Unified Address receiver that holds this receiver.
+    pub fn typecode(&self) -> Typecode {
+        match self {
+            TransparentReceiver::Legacy(TransparentAddress::PublicKeyHash(_)) => Typecode::P2PKH,
+            TransparentReceiver::Legacy(TransparentAddress::ScriptHash(_)) => Typecode::P2SH,
+            #[cfg(zcash_unstable = "nu8")]
+            TransparentReceiver::PqP2sh(_) => Typecode::PQ_P2SH,
+        }
+    }
+
+    /// Returns the Unified Address receiver item that holds this receiver.
+    fn to_receiver_item(self) -> unified::Receiver {
+        match self {
+            TransparentReceiver::Legacy(TransparentAddress::PublicKeyHash(data)) => {
+                unified::Receiver::P2pkh(data)
+            }
+            TransparentReceiver::Legacy(TransparentAddress::ScriptHash(data)) => {
+                unified::Receiver::P2sh(data)
+            }
+            #[cfg(zcash_unstable = "nu8")]
+            TransparentReceiver::PqP2sh(receiver) => unified::Receiver::PqP2sh(receiver),
+        }
+    }
+}
+
 /// A Unified Address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnifiedAddress {
@@ -61,9 +114,7 @@ pub struct UnifiedAddress {
     orchard: Option<orchard::Address>,
     #[cfg(feature = "sapling")]
     sapling: Option<PaymentAddress>,
-    transparent: Option<TransparentAddress>,
-    #[cfg(zcash_unstable = "nu8")]
-    pq_p2sh: Option<unified::PqP2shReceiver>,
+    transparent: Option<TransparentReceiver>,
     unknown: Vec<(u32, Vec<u8>)>,
     expiry_height: Option<consensus::BlockHeight>,
     expiry_time: Option<u64>,
@@ -91,9 +142,9 @@ impl UnifiedAddress {
         let mut orchard = None;
         #[cfg(feature = "sapling")]
         let mut sapling = None;
+        // `zcash_address` rejects an address that holds more than one transparent receiver,
+        // so at most one of the arms below sets `transparent`.
         let mut transparent = None;
-        #[cfg(zcash_unstable = "nu8")]
-        let mut pq_p2sh = None;
 
         let mut unknown: Vec<(u32, Vec<u8>)> = vec![];
         let mut expiry_height = None;
@@ -130,16 +181,20 @@ impl UnifiedAddress {
                 }
 
                 Uitem::Data(unified::Receiver::P2pkh(data)) => {
-                    transparent = Some(TransparentAddress::PublicKeyHash(*data));
+                    transparent = Some(TransparentReceiver::Legacy(
+                        TransparentAddress::PublicKeyHash(*data),
+                    ));
                 }
 
                 Uitem::Data(unified::Receiver::P2sh(data)) => {
-                    transparent = Some(TransparentAddress::ScriptHash(*data));
+                    transparent = Some(TransparentReceiver::Legacy(
+                        TransparentAddress::ScriptHash(*data),
+                    ));
                 }
 
                 #[cfg(zcash_unstable = "nu8")]
                 Uitem::Data(unified::Receiver::PqP2sh(receiver)) => {
-                    pq_p2sh = Some(*receiver);
+                    transparent = Some(TransparentReceiver::PqP2sh(*receiver));
                 }
 
                 Uitem::Data(unified::Receiver::Unknown { typecode, data }) => {
@@ -166,8 +221,6 @@ impl UnifiedAddress {
             #[cfg(feature = "sapling")]
             sapling,
             transparent,
-            #[cfg(zcash_unstable = "nu8")]
-            pq_p2sh,
             unknown,
             expiry_height,
             expiry_time,
@@ -208,9 +261,7 @@ impl UnifiedAddress {
                 orchard,
                 #[cfg(feature = "sapling")]
                 sapling,
-                transparent,
-                #[cfg(zcash_unstable = "nu8")]
-                pq_p2sh: None,
+                transparent: transparent.map(TransparentReceiver::Legacy),
                 unknown: vec![],
                 expiry_height,
                 expiry_time,
@@ -255,8 +306,7 @@ impl UnifiedAddress {
             orchard,
             #[cfg(feature = "sapling")]
             sapling: None,
-            transparent: None,
-            pq_p2sh: Some(pq_p2sh),
+            transparent: Some(TransparentReceiver::PqP2sh(pq_p2sh)),
             unknown: vec![],
             expiry_height,
             expiry_time,
@@ -295,41 +345,30 @@ impl UnifiedAddress {
         self.sapling.as_ref()
     }
 
-    /// Returns whether this address has a P2PKH or P2SH receiver.
-    ///
-    /// A post-quantum P2SH receiver does not count. With the `zcash_unstable="nu8"` cfg,
-    /// `has_pq_p2sh` reports that receiver.
+    /// Returns whether this address has a transparent receiver: a P2PKH, P2SH or
+    /// post-quantum P2SH receiver.
     pub fn has_transparent(&self) -> bool {
         self.transparent.is_some()
     }
 
-    /// Returns the P2PKH or P2SH receiver within this Unified Address, if any.
-    ///
-    /// A post-quantum P2SH receiver is not returned. With the `zcash_unstable="nu8"` cfg,
-    /// `pq_p2sh` returns that receiver.
-    pub fn transparent(&self) -> Option<&TransparentAddress> {
+    /// Returns the transparent receiver within this Unified Address, if any.
+    pub fn transparent(&self) -> Option<&TransparentReceiver> {
         self.transparent.as_ref()
     }
 
     /// Returns whether this address has a post-quantum P2SH receiver.
     #[cfg(zcash_unstable = "nu8")]
     pub fn has_pq_p2sh(&self) -> bool {
-        self.pq_p2sh.is_some()
+        self.pq_p2sh().is_some()
     }
 
     /// Returns the post-quantum P2SH receiver within this Unified Address, if any.
     #[cfg(zcash_unstable = "nu8")]
     pub fn pq_p2sh(&self) -> Option<&unified::PqP2shReceiver> {
-        self.pq_p2sh.as_ref()
-    }
-
-    /// Returns whether this address has a post-quantum P2SH receiver. Without the
-    /// `zcash_unstable="nu8"` cfg, no address has one.
-    fn has_pq_p2sh_receiver(&self) -> bool {
-        #[cfg(zcash_unstable = "nu8")]
-        return self.pq_p2sh.is_some();
-        #[cfg(not(zcash_unstable = "nu8"))]
-        return false;
+        match self.transparent.as_ref()? {
+            TransparentReceiver::PqP2sh(receiver) => Some(receiver),
+            TransparentReceiver::Legacy(_) => None,
+        }
     }
 
     /// Returns the set of unknown receivers of the unified address.
@@ -397,19 +436,9 @@ impl UnifiedAddress {
             sapling: self
                 .sapling
                 .filter(|_| is_requested(Typecode::SAPLING.into())),
-            transparent: self.transparent.filter(|taddr| {
-                is_requested(
-                    match taddr {
-                        TransparentAddress::PublicKeyHash(_) => Typecode::P2PKH,
-                        TransparentAddress::ScriptHash(_) => Typecode::P2SH,
-                    }
-                    .into(),
-                )
-            }),
-            #[cfg(zcash_unstable = "nu8")]
-            pq_p2sh: self
-                .pq_p2sh
-                .filter(|_| is_requested(Typecode::PQ_P2SH.into())),
+            transparent: self
+                .transparent
+                .filter(|receiver| is_requested(receiver.typecode().into())),
             unknown: self
                 .unknown
                 .iter()
@@ -433,7 +462,6 @@ impl UnifiedAddress {
         let has_receiver = pruned.has_orchard()
             || pruned.has_sapling()
             || pruned.has_transparent()
-            || pruned.has_pq_p2sh_receiver()
             || !pruned.unknown.is_empty();
         if !has_receiver {
             return Ok(None);
@@ -552,24 +580,10 @@ impl UnifiedAddress {
                     core::iter::empty()
                 }
             })
-            .chain(self.transparent.as_ref().map(|taddr| match taddr {
-                TransparentAddress::PublicKeyHash(data) => {
-                    Uitem::Data(unified::Receiver::P2pkh(*data))
-                }
-                TransparentAddress::ScriptHash(data) => Uitem::Data(unified::Receiver::P2sh(*data)),
-            }))
-            .chain({
-                #[cfg(zcash_unstable = "nu8")]
-                {
-                    self.pq_p2sh
-                        .map(|receiver| Uitem::Data(unified::Receiver::PqP2sh(receiver)))
-                        .into_iter()
-                }
-                #[cfg(not(zcash_unstable = "nu8"))]
-                {
-                    core::iter::empty()
-                }
-            })
+            .chain(
+                self.transparent
+                    .map(|receiver| Uitem::Data(receiver.to_receiver_item())),
+            )
             .chain(
                 self.expiry_height
                     .map(|h| Uitem::Metadata(MetadataItem::ExpiryHeight(h.into()))),
@@ -632,12 +646,7 @@ impl UnifiedAddress {
         let result = result.chain(self.orchard.map(|_| Typecode::ORCHARD));
         #[cfg(feature = "sapling")]
         let result = result.chain(self.sapling.map(|_| Typecode::SAPLING));
-        let result = result.chain(self.transparent.map(|taddr| match taddr {
-            TransparentAddress::PublicKeyHash(_) => Typecode::P2PKH,
-            TransparentAddress::ScriptHash(_) => Typecode::P2SH,
-        }));
-        #[cfg(zcash_unstable = "nu8")]
-        let result = result.chain(self.pq_p2sh.map(|_| Typecode::PQ_P2SH));
+        let result = result.chain(self.transparent.map(|receiver| receiver.typecode()));
         let result = result.chain(
             self.unknown()
                 .iter()
@@ -653,9 +662,11 @@ impl UnifiedAddress {
         let result = result.chain(self.orchard.map(Receiver::Orchard));
         #[cfg(feature = "sapling")]
         let result = result.chain(self.sapling.map(Receiver::Sapling));
-        let result = result.chain(self.transparent.map(Receiver::Transparent));
-        #[cfg(zcash_unstable = "nu8")]
-        let result = result.chain(self.pq_p2sh.map(Receiver::PqP2sh));
+        let result = result.chain(self.transparent.map(|receiver| match receiver {
+            TransparentReceiver::Legacy(addr) => Receiver::Transparent(addr),
+            #[cfg(zcash_unstable = "nu8")]
+            TransparentReceiver::PqP2sh(receiver) => Receiver::PqP2sh(receiver),
+        }));
         result.collect()
     }
 }
@@ -976,13 +987,19 @@ impl Address {
     }
 
     /// Returns the transparent address corresponding to this address, if it is a transparent
-    /// address, a Unified address with a transparent receiver, or ZIP 320 (TEX) address.
+    /// address, a Unified address with a P2PKH or P2SH receiver, or ZIP 320 (TEX) address.
+    ///
+    /// A post-quantum P2SH receiver has no transparent address, so this function returns
+    /// `None` for a Unified Address whose transparent receiver is of that type.
     pub fn to_transparent_address(&self) -> Option<TransparentAddress> {
         match self {
             #[cfg(feature = "sapling")]
             Address::Sapling(_) => None,
             Address::Transparent(addr) => Some(*addr),
-            Address::Unified(ua) => ua.transparent().copied(),
+            Address::Unified(ua) => ua
+                .transparent()
+                .and_then(TransparentReceiver::legacy)
+                .copied(),
             Address::Tex(addr_bytes) => Some(TransparentAddress::PublicKeyHash(*addr_bytes)),
         }
     }
@@ -1080,11 +1097,11 @@ mod tests {
     };
     use zcash_protocol::consensus::{BlockHeight, MAIN_NETWORK, NetworkType, TEST_NETWORK};
 
-    use super::{Address, PruneError, UnifiedAddress};
+    use super::{Address, PruneError, TransparentReceiver, UnifiedAddress};
 
-    #[cfg(zcash_unstable = "nu8")]
-    use super::Receiver;
     use crate::encoding::{UnifiedDecodingError, UnifiedEncodingError};
+    #[cfg(zcash_unstable = "nu8")]
+    use {super::Receiver, zcash_protocol::PoolType};
 
     #[cfg(feature = "sapling")]
     use crate::keys::sapling;
@@ -1264,7 +1281,9 @@ mod tests {
             .expect("the transparent receiver remains");
         assert_eq!(
             pruned.transparent(),
-            Some(&TransparentAddress::PublicKeyHash(P2PKH_HASH))
+            Some(&TransparentReceiver::Legacy(
+                TransparentAddress::PublicKeyHash(P2PKH_HASH)
+            ))
         );
         assert!(pruned.unknown().is_empty());
     }
@@ -1311,7 +1330,7 @@ mod tests {
 
     #[cfg(zcash_unstable = "nu8")]
     #[test]
-    fn decoded_pq_p2sh_receiver_is_neither_unknown_nor_legacy_transparent() {
+    fn decoded_pq_p2sh_receiver_is_a_transparent_receiver_without_a_transparent_address() {
         let container = unified::Address::try_from_items(
             Revision::R2,
             vec![Uitem::Data(unified::Receiver::PqP2sh(pq_p2sh_receiver()))],
@@ -1322,8 +1341,23 @@ mod tests {
         assert_eq!(ua.pq_p2sh(), Some(&pq_p2sh_receiver()));
         assert!(ua.has_pq_p2sh());
         assert!(ua.unknown().is_empty());
-        assert!(!ua.has_transparent());
+        assert!(ua.has_transparent());
+        assert_eq!(
+            ua.transparent(),
+            Some(&TransparentReceiver::PqP2sh(pq_p2sh_receiver()))
+        );
         assert_eq!(ua.receiver_types(), vec![Typecode::PQ_P2SH]);
+
+        // `zcash_keys` and `zcash_address` agree that the address can receive transparent
+        // funds. The receiver has no P2PKH or P2SH address.
+        let address = Address::from(ua);
+        assert!(address.can_receive_as(PoolType::TRANSPARENT));
+        assert!(
+            address
+                .to_zcash_address(&MAIN_NETWORK)
+                .can_receive_as(PoolType::TRANSPARENT)
+        );
+        assert_eq!(address.to_transparent_address(), None);
     }
 
     #[cfg(zcash_unstable = "nu8")]

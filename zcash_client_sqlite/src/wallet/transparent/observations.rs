@@ -696,6 +696,7 @@ pub(crate) mod tests {
         IncomingViewingKey as _, NonHardenedChildIndex, TransparentKeyScope,
     };
     use zcash_keys::{
+        address::TransparentReceiver,
         encoding::AddressCodec,
         keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedSpendingKey},
     };
@@ -1246,7 +1247,10 @@ pub(crate) mod tests {
                 UnifiedAddressRequest::AllAvailableKeys,
             )
             .unwrap();
-        let late = *ua.transparent().unwrap();
+        let late = *ua
+            .transparent()
+            .and_then(TransparentReceiver::legacy)
+            .unwrap();
         let known = external_address(&ufvk, 0);
         let payment = spending_tx_paying(
             OutPoint::new([0x91; 32], 0),
