@@ -1328,6 +1328,42 @@ mod tests {
         );
     }
 
+    #[cfg(not(zcash_unstable = "nu8"))]
+    #[test]
+    fn typecode_0x04_receiver_without_nu8_is_kept_as_unknown_receiver() {
+        // The data typecode that the draft ZIP "Post-Quantum Transparent Protocol"
+        // provisionally assigns to a post-quantum P2SH receiver.
+        const PROVISIONAL_PQ_P2SH_TYPECODE: u32 = 0x04;
+        // The length of the receiver data under the draft ZIP: a scheme byte and a
+        // 32-byte commitment.
+        const PQ_P2SH_RECEIVER_LEN: usize = 33;
+
+        let orchard = Uitem::Data(Receiver::Orchard([2; 43]));
+        let pq_receiver = Uitem::Data(Receiver::Unknown {
+            typecode: PROVISIONAL_PQ_P2SH_TYPECODE,
+            data: vec![0x5A; PQ_P2SH_RECEIVER_LEN],
+        });
+
+        let ua = Address::try_from_items(Revision::R2, vec![pq_receiver.clone(), orchard.clone()])
+            .unwrap();
+        assert_eq!(
+            ua.items_as_parsed(),
+            &[orchard.clone(), pq_receiver.clone()]
+        );
+
+        // A `tu` encoding assembled without `try_from_items`, as a producer that
+        // recognizes the typecode writes the address.
+        let ua = Address {
+            hrp: AddressHrp::R2TransparentIncluding,
+            items: vec![orchard, pq_receiver],
+        };
+        let encoded = ua.to_jumbled_bytes(Address::MAINNET_R2_TI);
+        assert_eq!(
+            Address::parse_internal(Address::MAINNET_R2_TI, &encoded[..], Revision::R2),
+            Ok(ua)
+        );
+    }
+
     #[cfg(zcash_unstable = "nu8")]
     mod pq_p2sh {
         use assert_matches::assert_matches;
