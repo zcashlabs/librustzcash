@@ -230,6 +230,10 @@ bitflags! {
         const SAPLING = 0b00000100;
         /// The associated address can receive Orchard outputs.
         const ORCHARD = 0b00001000;
+        /// The associated address holds a post-quantum P2SH receiver, as specified in the
+        /// draft ZIP *Post-Quantum Transparent Protocol*.
+        #[cfg(zcash_unstable = "nu8")]
+        const PQ_P2SH = 0b00010000;
     }
 }
 
@@ -250,6 +254,10 @@ impl ReceiverFlags {
         if matches!(request.sapling(), ReceiverRequirement::Require) {
             flags |= ReceiverFlags::SAPLING;
         }
+        #[cfg(zcash_unstable = "nu8")]
+        if matches!(request.pq_p2sh(), ReceiverRequirement::Require) {
+            flags |= ReceiverFlags::PQ_P2SH;
+        }
         let any_of = match request.p2pkh() {
             ReceiverRequirement::Require => ReceiverFlags::TRANSPARENT,
             ReceiverRequirement::Allow | ReceiverRequirement::Omit => ReceiverFlags::UNKNOWN,
@@ -268,6 +276,10 @@ impl ReceiverFlags {
         if matches!(request.p2pkh(), ReceiverRequirement::Omit) {
             flags |= ReceiverFlags::TRANSPARENT;
         }
+        #[cfg(zcash_unstable = "nu8")]
+        if matches!(request.pq_p2sh(), ReceiverRequirement::Omit) {
+            flags |= ReceiverFlags::PQ_P2SH;
+        }
         flags
     }
 }
@@ -284,9 +296,10 @@ impl From<&UnifiedAddress> for ReceiverFlags {
             Some(TransparentReceiver::Legacy(ScriptHash(_))) => {
                 flags |= ReceiverFlags::P2SH;
             }
-            // `ReceiverFlags` has no flag for a post-quantum P2SH receiver.
             #[cfg(zcash_unstable = "nu8")]
-            Some(TransparentReceiver::PqP2sh(_)) => {}
+            Some(TransparentReceiver::PqP2sh(_)) => {
+                flags |= ReceiverFlags::PQ_P2SH;
+            }
             None => {}
         }
         if value.has_sapling() {
@@ -336,9 +349,8 @@ impl TryFromAddress for ReceiverFlags {
                 Receiver::Sapling(_) => result |= ReceiverFlags::SAPLING,
                 Receiver::P2pkh(_) => result |= ReceiverFlags::P2PKH,
                 Receiver::P2sh(_) => result |= ReceiverFlags::P2SH,
-                // `ReceiverFlags` has no flag for a post-quantum P2SH receiver.
                 #[cfg(zcash_unstable = "nu8")]
-                Receiver::PqP2sh(_) => {}
+                Receiver::PqP2sh(_) => result |= ReceiverFlags::PQ_P2SH,
                 Receiver::Unknown { .. } => {}
             }
         }
@@ -401,6 +413,17 @@ mod tests {
 
     use super::{parse_pool_code, pool_code};
 
+    #[cfg(zcash_unstable = "nu8")]
+    use {
+        super::ReceiverFlags,
+        zcash_address::{
+            TryFromAddress,
+            unified::{self, Encoding as _, PqP2shReceiver, PqScheme, Revision, Uitem},
+        },
+        zcash_keys::{address::UnifiedAddress, keys::ReceiverRequirements},
+        zcash_protocol::consensus::NetworkType,
+    };
+
     #[test]
     fn pool_code_round_trips() {
         for pool in [
@@ -423,5 +446,41 @@ mod tests {
         ];
         let unique: std::collections::BTreeSet<_> = codes.iter().collect();
         assert_eq!(unique.len(), codes.len(), "pool codes must be distinct");
+    }
+
+    #[cfg(zcash_unstable = "nu8")]
+    #[test]
+    fn address_with_pq_p2sh_receiver_has_pq_p2sh_flag() {
+        let container = unified::Address::try_from_items(
+            Revision::R2,
+            vec![Uitem::Data(unified::Receiver::PqP2sh(
+                PqP2shReceiver::from_parts(PqScheme::BONSAI, [0x5A; 32]),
+            ))],
+        )
+        .unwrap();
+
+        assert_eq!(
+            ReceiverFlags::try_from_unified(NetworkType::Main, container.clone()).ok(),
+            Some(ReceiverFlags::PQ_P2SH)
+        );
+        let ua = UnifiedAddress::try_from(container).unwrap();
+        assert_eq!(ReceiverFlags::from(&ua), ReceiverFlags::PQ_P2SH);
+    }
+
+    #[cfg(zcash_unstable = "nu8")]
+    #[test]
+    fn pq_p2sh_requirement_maps_to_pq_p2sh_flag() {
+        let (required, _) = ReceiverFlags::required(ReceiverRequirements::PQ_P2SH_ONLY);
+        assert!(required.contains(ReceiverFlags::PQ_P2SH));
+        assert!(
+            !ReceiverFlags::omitted(ReceiverRequirements::PQ_P2SH_ONLY)
+                .contains(ReceiverFlags::PQ_P2SH)
+        );
+
+        // Every request without a post-quantum requirement omits the receiver.
+        assert!(
+            ReceiverFlags::omitted(ReceiverRequirements::ALLOW_ALL)
+                .contains(ReceiverFlags::PQ_P2SH)
+        );
     }
 }
