@@ -24,7 +24,7 @@ use zcash_primitives::transaction::{
 };
 use zcash_protocol::{
     PoolType, ShieldedPool,
-    consensus::{BlockHeight, BranchId},
+    consensus::{self, BlockHeight, BranchId, NetworkUpgrade},
     constants::MAX_BLOCK_BYTES,
     value::Zatoshis,
 };
@@ -119,6 +119,12 @@ pub enum ProposalError {
     /// consensus rule after NU6.3: no payment may add value to the Orchard pool, so such a payment
     /// cannot be delivered as a plain Orchard output either.)
     OrchardReceiverRequiresIronwood(TxVersion),
+    /// After NU8 activation, a proposal step would create Sapling outputs (including change,
+    /// or the padding outputs that accompany any Sapling spend) while spending inputs from
+    /// outside the Sapling pool. [ZIP 219] requires wallets not to create such transactions.
+    ///
+    /// [ZIP 219]: https://zips.z.cash/zip-0219
+    SaplingOutputWithExternalInput,
     /// After Ironwood activation, a proposal step would create value in the Orchard pool.
     /// The turnstile only permits value to leave the pool: a step may return change to it
     /// only when strictly less value returns than the step's Orchard inputs remove.
@@ -291,6 +297,10 @@ impl Display for ProposalError {
             ProposalError::OrchardReceiverRequiresIronwood(version) => write!(
                 f,
                 "After NU6.3 activation, a payment to an Orchard receiver requires a version 6 (Ironwood) transaction, but version {version:?} was requested."
+            ),
+            ProposalError::SaplingOutputWithExternalInput => write!(
+                f,
+                "After NU8 activation, a transaction with Sapling outputs may spend only Sapling funds."
             ),
             ProposalError::TransactionTooLarge {
                 estimated_size,
@@ -569,6 +579,29 @@ impl<FeeRuleT, NoteRef> Proposal<FeeRuleT, NoteRef> {
                 })
             })
             .sum()
+    }
+
+    /// Returns [`ProposalError::SaplingOutputWithExternalInput`] if NU8 is active at the
+    /// proposal's minimum target height and a step involves the Sapling pool while spending
+    /// transparent, Orchard, or Ironwood inputs. Any Sapling spend creates padding Sapling
+    /// outputs, so such a step creates Sapling outputs together with inputs from outside the
+    /// Sapling pool.
+    pub(crate) fn check_sapling_funding<P: consensus::Parameters>(
+        &self,
+        params: &P,
+    ) -> Result<(), ProposalError> {
+        let nu8_active = params.is_nu_active(NetworkUpgrade::Nu8, self.min_target_height.into());
+        let mixes_sapling = self.steps.iter().any(|step| {
+            step.involves(PoolType::SAPLING)
+                && [PoolType::TRANSPARENT, PoolType::ORCHARD, PoolType::IRONWOOD]
+                    .into_iter()
+                    .any(|pool| step.input_in_pool(pool))
+        });
+        if nu8_active && mixes_sapling {
+            Err(ProposalError::SaplingOutputWithExternalInput)
+        } else {
+            Ok(())
+        }
     }
 
     /// Checks whether every step's estimated serialized size fits within the maximum

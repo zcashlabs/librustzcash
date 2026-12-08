@@ -12281,6 +12281,22 @@ pub(crate) fn nu7_activating_network() -> LocalNetwork {
     }
 }
 
+/// Returns a network on which every network upgrade through NU8 activates at the NU5
+/// activation height of [`TestBuilder::DEFAULT_NETWORK`].
+#[cfg(all(test, feature = "orchard"))]
+pub(crate) fn nu8_network() -> LocalNetwork {
+    let nu5 = TestBuilder::<(), ()>::DEFAULT_NETWORK.nu5;
+    LocalNetwork {
+        nu6: nu5,
+        nu6_1: nu5,
+        nu6_2: nu5,
+        nu6_3: nu5,
+        nu7: nu5,
+        nu8: nu5,
+        ..TestBuilder::<(), ()>::DEFAULT_NETWORK
+    }
+}
+
 /// Builds a wallet on [`nu7_activating_network`] that holds two spendable notes, with its chain
 /// tip two blocks below NU7 activation. The next transaction then targets the block before
 /// activation.

@@ -204,6 +204,10 @@ pub trait InputSelector {
     /// account's transparent UTXOs may additionally be spent. Spending transparent funds, or
     /// combining notes across shielded pools, reduces privacy, so the caller must opt in
     /// explicitly by naming the permitted sources.
+    ///
+    /// From NU8 activation, a proposal with a step that involves the Sapling pool and spends
+    /// transparent, Orchard, or Ironwood inputs is rejected with
+    /// [`ProposalError::SaplingOutputWithExternalInput`].
     #[allow(clippy::type_complexity)]
     #[allow(clippy::too_many_arguments)]
     fn propose_transaction<ParamsT, ChangeT>(
@@ -258,6 +262,10 @@ pub trait ShieldingSelector {
     ///
     /// The `output_filter` parameter controls which transparent outputs are eligible for
     /// inclusion in the proposal. See [`CoinbaseFilter`] for details.
+    ///
+    /// From NU8 activation, a proposal with a step that involves the Sapling pool and spends
+    /// transparent, Orchard, or Ironwood inputs is rejected with
+    /// [`ProposalError::SaplingOutputWithExternalInput`].
     #[allow(clippy::type_complexity)]
     #[allow(clippy::too_many_arguments)]
     fn propose_shielding<ParamsT, ChangeT>(
@@ -323,6 +331,10 @@ pub trait ShieldingSelector {
     /// If the total value of selected inputs (after any cap imposed by `limit`), minus the
     /// fee, is less than `shielding_threshold`, this method returns
     /// [`InputSelectorError::InsufficientFunds`].
+    ///
+    /// From NU8 activation, a proposal with a step that involves the Sapling pool and spends
+    /// transparent, Orchard, or Ironwood inputs is rejected with
+    /// [`ProposalError::SaplingOutputWithExternalInput`].
     #[allow(clippy::type_complexity)]
     #[allow(clippy::too_many_arguments)]
     fn propose_shielding_coinbase<ParamsT, FeeRuleT>(
@@ -1453,6 +1465,10 @@ impl<DbT: InputSource> InputSelector for GreedyInputSelector<DbT> {
                             },
                         ),
                     )
+                    .and_then(|proposal| {
+                        proposal.check_sapling_funding(params)?;
+                        Ok(proposal)
+                    })
                     .map_err(InputSelectorError::Proposal);
                 }
                 Err(ChangeError::DustInputs {
@@ -2082,6 +2098,10 @@ where
                 tr1_payment_pools: BTreeMap::from_iter([(0, PoolType::Transparent)]),
             }),
     )
+    .and_then(|proposal| {
+        proposal.check_sapling_funding(params)?;
+        Ok(proposal)
+    })
     .map_err(InputSelectorError::Proposal)
 }
 
@@ -2268,6 +2288,10 @@ impl<DbT: InputSource> ShieldingSelector for GreedyInputSelector<DbT> {
                 #[cfg(feature = "orchard")]
                 ironwood_active_at(params, target_height),
             )
+            .and_then(|proposal| {
+                proposal.check_sapling_funding(params)?;
+                Ok(proposal)
+            })
             .map_err(InputSelectorError::Proposal)
         } else {
             Err(InputSelectorError::InsufficientFunds {
@@ -2446,6 +2470,10 @@ impl<DbT: InputSource> ShieldingSelector for GreedyInputSelector<DbT> {
             #[cfg(feature = "orchard")]
             ironwood_active_at(params, target_height),
         )
+        .and_then(|proposal| {
+            proposal.check_sapling_funding(params)?;
+            Ok(proposal)
+        })
         .map_err(InputSelectorError::Proposal)
     }
 }
@@ -2834,6 +2862,7 @@ mod greedy_selection_tests {
             required: Zatoshis,
         },
         Selection(GreedyInputSelectorError),
+        SaplingOutputWithExternalInput,
     }
 
     fn standard_strategy() -> SingleOutputChangeStrategy<Zip317FeeRule, FixedNotes> {
@@ -2857,36 +2886,43 @@ mod greedy_selection_tests {
         S: ChangeStrategy<MetaSource = FixedNotes>,
         S::Error: Debug,
     {
-        propose_payment_under(wallet, payment, change_strategy, &SpendPolicy::default())
+        propose_payment_under(
+            &Network::TestNetwork,
+            wallet,
+            payment,
+            change_strategy,
+            &SpendPolicy::default(),
+        )
     }
 
     /// Proposes a payment of `payment` to a Sapling address from `wallet` with
-    /// `change_strategy` under `spend_policy`, returning the ids of the notes spent, or how
-    /// the proposal failed.
-    fn propose_payment_under<S>(
+    /// `change_strategy` under `spend_policy` on `params`, returning the ids of the notes
+    /// spent, or how the proposal failed.
+    fn propose_payment_under<P, S>(
+        params: &P,
         wallet: &FixedNotes,
         payment: Zatoshis,
         change_strategy: &S,
         spend_policy: &SpendPolicy,
     ) -> Result<Vec<u32>, Failure>
     where
+        P: Parameters,
         S: ChangeStrategy<MetaSource = FixedNotes>,
         S::Error: Debug,
     {
-        let params = Network::TestNetwork;
         let anchor_height = params
             .activation_height(NetworkUpgrade::Nu5)
             .expect("NU5 is active on testnet");
         let (_, recipient) = ExtendedSpendingKey::master(&[])
             .expect("the master key of the empty seed is valid")
             .default_address();
-        let recipient = Address::from(recipient).to_zcash_address(&params);
+        let recipient = Address::from(recipient).to_zcash_address(params);
         let request = TransactionRequest::new(vec![Payment::without_memo(recipient, payment)])
             .expect("a single payment is a valid request");
 
         GreedyInputSelector::new()
             .propose_transaction(
-                &params,
+                params,
                 wallet,
                 TargetHeight::from(anchor_height + 1),
                 anchor_height,
@@ -2918,6 +2954,9 @@ mod greedy_selection_tests {
                     required,
                 },
                 InputSelectorError::Selection(e) => Failure::Selection(e),
+                InputSelectorError::Proposal(ProposalError::SaplingOutputWithExternalInput) => {
+                    Failure::SaplingOutputWithExternalInput
+                }
                 other => panic!("unexpected input selection error: {other:?}"),
             })
     }
@@ -2927,6 +2966,7 @@ mod greedy_selection_tests {
     #[cfg(feature = "orchard")]
     mod across_pools {
         use super::*;
+        use crate::data_api::testing::pool::nu8_network;
 
         /// The value of the Orchard note, which does not cover the payment alone.
         const ORCHARD_NOTE_VALUE: Zatoshis = Zatoshis::const_from_u64(20_000);
@@ -2957,10 +2997,76 @@ mod greedy_selection_tests {
             let spend_policy = SpendPolicy::shielded_pools([ShieldedPool::Sapling]);
 
             assert_eq!(
-                propose_payment_under(&wallet, PAYMENT_VALUE, &standard_strategy(), &spend_policy),
+                propose_payment_under(
+                    &Network::TestNetwork,
+                    &wallet,
+                    PAYMENT_VALUE,
+                    &standard_strategy(),
+                    &spend_policy
+                ),
                 Err(Failure::Selection(
                     GreedyInputSelectorError::UnrequestedPoolSelected
                 ))
+            );
+        }
+
+        #[test]
+        fn at_nu8_a_sapling_payment_from_sapling_is_accepted() {
+            let wallet = FixedNotes::new(&[(
+                ShieldedPool::Sapling,
+                SAPLING_NOTE_ID,
+                Zatoshis::const_from_u64(100_000),
+            )])
+            .with_selection_limit(SELECTION_LIMIT);
+
+            assert_eq!(
+                propose_payment_under(
+                    &nu8_network(),
+                    &wallet,
+                    PAYMENT_VALUE,
+                    &standard_strategy(),
+                    &SpendPolicy::default()
+                ),
+                Ok(vec![SAPLING_NOTE_ID])
+            );
+        }
+
+        #[test]
+        fn at_nu8_a_sapling_payment_across_pools_is_rejected() {
+            // Neither note covers this payment alone; together they do.
+            const PAYMENT: Zatoshis = Zatoshis::const_from_u64(70_000);
+
+            assert_eq!(
+                propose_payment_under(
+                    &nu8_network(),
+                    &two_pool_notes(),
+                    PAYMENT,
+                    &standard_strategy(),
+                    &SpendPolicy::default()
+                ),
+                Err(Failure::SaplingOutputWithExternalInput)
+            );
+        }
+
+        #[test]
+        fn at_nu8_a_sapling_payment_from_orchard_is_rejected() {
+            let wallet = FixedNotes::new(&[(
+                ShieldedPool::Orchard,
+                ORCHARD_NOTE_ID,
+                Zatoshis::const_from_u64(100_000),
+            )])
+            .with_selection_limit(SELECTION_LIMIT);
+            let spend_policy = SpendPolicy::shielded_pools([ShieldedPool::Orchard]);
+
+            assert_eq!(
+                propose_payment_under(
+                    &nu8_network(),
+                    &wallet,
+                    PAYMENT_VALUE,
+                    &standard_strategy(),
+                    &spend_policy
+                ),
+                Err(Failure::SaplingOutputWithExternalInput)
             );
         }
     }

@@ -398,6 +398,9 @@ mod tests {
         zcash_protocol::zip318::{AnchorBucketInterval, MAX_RESIDUAL_VALUE},
     };
 
+    #[cfg(all(feature = "orchard", feature = "transparent-inputs"))]
+    use crate::data_api::testing::pool::nu8_network;
+
     use crate::{
         data_api::{
             AccountMeta, ChangeReceivers, PoolMeta,
@@ -1386,6 +1389,57 @@ mod tests {
             Ok(balance) if
                 balance.proposed_change() == [ChangeValue::sapling(Zatoshis::const_from_u64(8000), None)] &&
                 balance.fee_required() == Zatoshis::const_from_u64(15000)
+        );
+    }
+
+    #[test]
+    #[cfg(all(feature = "transparent-inputs", feature = "orchard"))]
+    fn at_nu8_change_from_transparent_flows_avoids_sapling() {
+        let change_strategy = SingleOutputChangeStrategy::<_, MockWalletDb>::new(
+            Zip317FeeRule::standard(),
+            None,
+            ShieldedPool::Sapling,
+            DustOutputPolicy::default(),
+        );
+        let network = nu8_network();
+
+        let result = change_strategy.compute_balance::<_, Infallible>(
+            &network,
+            network
+                .activation_height(NetworkUpgrade::Nu8)
+                .expect("the test network activates NU8")
+                .into(),
+            BlockHeight::from_u32(1),
+            &PoolMigrationParams::new(
+                zcash_protocol::zip318::BlockSpacing::UNIFORM,
+                AnchorRetentionInterval::ZIP_318,
+            ),
+            &[TestTransparentInput {
+                outpoint: OutPoint::fake(),
+                coin: TxOut::new(
+                    Zatoshis::const_from_u64(100_000),
+                    TransparentAddress::PublicKeyHash([0u8; 20]).script().into(),
+                ),
+            }],
+            &[TxOut::new(
+                Zatoshis::const_from_u64(40_000),
+                Script::default(),
+            )],
+            &sapling_fees::EmptyBundleView,
+            &orchard_fees::EmptyBundleView,
+            &orchard_fees::EmptyBundleView,
+            None,
+            &all_change_receivers(),
+        );
+
+        assert_matches!(
+            result,
+            Ok(balance) if
+                !balance.proposed_change().is_empty() &&
+                balance
+                    .proposed_change()
+                    .iter()
+                    .all(|change| change.output_pool() == PoolType::IRONWOOD)
         );
     }
 

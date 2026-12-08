@@ -596,9 +596,20 @@ where
 
     // The value that would remain if the transaction paid only the minimum (changeless)
     // fee is an upper bound on the change value: the fee never falls below `min_fee`.
+    // From NU8, ZIP 219 forbids Sapling change unless Sapling notes fund the transaction.
+    let fallback_change_pool = if cfg.fallback_change_pool == ShieldedPool::Sapling
+        && !net_flows.sapling_in.is_positive()
+        && cfg
+            .params
+            .is_nu_active(NetworkUpgrade::Nu8, target_height.into())
+    {
+        ShieldedPool::Orchard
+    } else {
+        cfg.fallback_change_pool
+    };
     let change_pool = select_change_pool(
         &net_flows,
-        cfg.fallback_change_pool,
+        fallback_change_pool,
         change_receivers,
         cfg.params
             .is_nu_active(NetworkUpgrade::Nu6_3, target_height.into()),

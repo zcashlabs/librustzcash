@@ -764,6 +764,10 @@ impl ConfirmationsPolicy {
 /// This is the owner- and height-based generalization of the `lock_notes: bool` parameter
 /// originally proposed in [zcash/librustzcash#2161].
 ///
+/// From NU8 activation, a proposal with a step that involves the Sapling pool and spends
+/// transparent, Orchard, or Ironwood inputs is rejected with
+/// [`ProposalError::SaplingOutputWithExternalInput`].
+///
 /// # Concurrency
 ///
 /// Locking is how overlapping proposals for the same account are kept from selecting the same
@@ -1123,6 +1127,10 @@ where
 ///
 /// The wallet must have been scanned far enough to establish target and anchor heights;
 /// otherwise [`InputSelectorError::SyncRequired`] is returned.
+///
+/// From NU8 activation, a proposal with a step that involves the Sapling pool and spends
+/// transparent, Orchard, or Ironwood inputs is rejected with
+/// [`ProposalError::SaplingOutputWithExternalInput`].
 ///
 /// Parameters:
 /// * `wallet_db`: A read/write reference to the wallet database.
@@ -1484,6 +1492,7 @@ where
     // proposal from a third-party input selector or a deserialized proposal that
     // bypassed the `propose_*` wrappers cannot reach the expensive proving path.
     proposal.check_transaction_size()?;
+    proposal.check_sapling_funding(params)?;
 
     if let Some(expiry_height) = expiry_height {
         let min_target_height = BlockHeight::from(proposal.min_target_height());
@@ -3090,6 +3099,7 @@ where
 
     // Defense-in-depth: reject oversized proposals at the build entry point.
     proposal.check_transaction_size()?;
+    proposal.check_sapling_funding(params)?;
 
     let fee_rule = proposal.fee_rule();
     let min_target_height = proposal.min_target_height();
