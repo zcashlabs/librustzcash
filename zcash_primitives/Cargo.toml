@@ -19,8 +19,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-equihash.workspace = true
-zcash_encoding.workspace = true
+equihash = { version = "0.3", default-features = false }
+zcash_encoding = { version = "0.5", default-features = false }
 zcash_protocol.workspace = true
 zcash_script.workspace = true
 
@@ -50,7 +50,7 @@ incrementalmerkletree = { workspace = true, features = ["legacy-api"] }
 proptest = { workspace = true, optional = true }
 
 # - Transparent protocol
-transparent.workspace = true
+transparent = { package = "zcash_transparent", version = "0.11", default-features = false }
 
 # - Transparent inputs
 #   - `SecretKey` and `PublicKey` types exposed
@@ -82,7 +82,7 @@ proptest.workspace = true
 assert_matches.workspace = true
 rand = { workspace = true, features = ["sys_rng"] }
 rand_xorshift.workspace = true
-transparent = { workspace = true, features = ["test-dependencies"] }
+transparent = { package = "zcash_transparent", version = "0.11", default-features = false, features = ["test-dependencies"] }
 sapling = { workspace = true, features = ["test-dependencies"] }
 orchard = { workspace = true, features = ["test-dependencies"] }
 zcash_protocol = { workspace = true, features = ["local-consensus", "test-dependencies"] }

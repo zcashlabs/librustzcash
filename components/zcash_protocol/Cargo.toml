@@ -29,7 +29,7 @@ memuse = { workspace = true, optional = true }
 document-features = { workspace = true, optional = true }
 
 # - Encodings
-zcash_encoding.workspace = true
+zcash_encoding = { version = "0.5", default-features = false }
 corez.workspace = true
 hex.workspace = true
 
