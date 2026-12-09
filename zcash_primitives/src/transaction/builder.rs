@@ -91,7 +91,7 @@ pub fn default_tx_expiry_delta(consensus_branch_id: BranchId) -> u32 {
         | BranchId::Nu6_3 => BLOSSOM_DEFAULT_TX_EXPIRY_DELTA,
         // The deployed ZSA protocol predates ZIP 218 and keeps the 75-second block spacing.
         BranchId::Zsa => BLOSSOM_DEFAULT_TX_EXPIRY_DELTA,
-        BranchId::Nu7 => NU7_DEFAULT_TX_EXPIRY_DELTA,
+        BranchId::Nu7 | BranchId::Nu8 => NU7_DEFAULT_TX_EXPIRY_DELTA,
         #[cfg(zcash_unstable = "nutachyon")]
         BranchId::NuTachyon => NU7_DEFAULT_TX_EXPIRY_DELTA,
     }
@@ -1011,6 +1011,23 @@ impl<P, U> Builder<P, U> {
             ));
         }
 
+        // ZIP 219: NU8 closes the Sapling pool to net deposits (`valueBalanceSapling < 0`).
+        if self.consensus_branch_id == BranchId::Nu8 {
+            let sapling_vb = self
+                .sapling_builder
+                .as_ref()
+                .map_or_else(ZatBalance::zero, |builder| {
+                    builder.value_balance::<ZatBalance>()
+                });
+            if sapling_vb < ZatBalance::zero() {
+                return Err(Error::TargetIncompatible(
+                    self.consensus_branch_id,
+                    version,
+                    Some(PoolType::SAPLING),
+                ));
+            }
+        }
+
         let orchard_available = version.has_orchard() && self.consensus_branch_id.has_orchard();
         if !orchard_available && self.orchard_in_use() {
             return Err(Error::TargetIncompatible(
@@ -1026,7 +1043,7 @@ impl<P, U> Builder<P, U> {
             let ironwood_branch = match self.consensus_branch_id {
                 BranchId::Nu6_3 => true,
                 BranchId::Zsa => false, // ZSA: no Ironwood pool
-                BranchId::Nu7 => true,
+                BranchId::Nu7 | BranchId::Nu8 => true,
                 #[cfg(zcash_unstable = "nutachyon")]
                 BranchId::NuTachyon => true,
                 _ => false,
@@ -3487,5 +3504,55 @@ mod tests {
         // Distinct circuit versions are cached independently.
         let other = cached_orchard_proving_key(OrchardCircuitVersion::PostNu6_3);
         assert!(!ptr::eq(first, other));
+    }
+
+    #[test]
+    fn nu8_version_expiry_and_zip219_sapling_closure() {
+        assert_eq!(
+            super::default_tx_expiry_delta(BranchId::Nu8),
+            NU7_DEFAULT_TX_EXPIRY_DELTA
+        );
+        assert_eq!(TxVersion::suggested_for_branch(BranchId::Nu8), TxVersion::V6);
+        assert!(!TxVersion::V4.valid_in_branch(BranchId::Nu8));
+        assert!(TxVersion::V5.valid_in_branch(BranchId::Nu8));
+        assert!(TxVersion::V6.valid_in_branch(BranchId::Nu8));
+
+        let build_config = BuildConfig::Standard {
+            sapling_anchor: Some(sapling::Anchor::empty_tree()),
+            orchard_anchor: Some(orchard::Anchor::empty_tree()),
+            ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+            orchard_padding: BundlePadding::DEFAULT,
+            ironwood_padding: BundlePadding::DEFAULT,
+        };
+        let mut builder = Builder::new(
+            TEST_NETWORK,
+            BlockHeight::from_u32(4_726_000),
+            build_config,
+        );
+        assert_eq!(builder.consensus_branch_id, BranchId::Nu8);
+        assert_eq!(builder.tx_version, TxVersion::V6);
+        assert!(builder.check_version_compatibility::<()>(TxVersion::V6).is_ok());
+
+        // Adding a Sapling output without an equal/larger Sapling spend makes
+        // valueBalanceSapling < 0, which ZIP 219 forbids under NU8.
+        let extsk = sapling::zip32::ExtendedSpendingKey::master(&[1u8; 32]).unwrap();
+        let dfvk = extsk.to_diversifiable_full_viewing_key();
+        let (_, to) = dfvk.default_address();
+        builder
+            .add_sapling_output::<Infallible>(
+                Some(dfvk.fvk().ovk),
+                to,
+                Zatoshis::const_from_u64(10_000),
+                MemoBytes::empty(),
+            )
+            .unwrap();
+        assert_matches!(
+            builder.check_version_compatibility::<()>(TxVersion::V6),
+            Err(Error::TargetIncompatible(
+                BranchId::Nu8,
+                TxVersion::V6,
+                Some(zcash_protocol::PoolType::SAPLING)
+            ))
+        );
     }
 }

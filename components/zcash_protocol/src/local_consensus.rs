@@ -81,6 +81,7 @@ impl Parameters for LocalNetwork {
             NetworkUpgrade::Nu6_3 => self.nu6_3,
             NetworkUpgrade::Zsa => self.zsa,
             NetworkUpgrade::Nu7 => self.nu7,
+            NetworkUpgrade::Nu8 => None,
             #[cfg(zcash_unstable = "nutachyon")]
             NetworkUpgrade::NuTachyon => self.nu_tachyon,
         }

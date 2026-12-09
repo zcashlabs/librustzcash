@@ -596,6 +596,7 @@ impl Parameters for MainNetwork {
             NetworkUpgrade::Nu6_3 => Some(BlockHeight(3_428_143)),
             NetworkUpgrade::Zsa => None,
             NetworkUpgrade::Nu7 => Some(BlockHeight(3_543_405)),
+            NetworkUpgrade::Nu8 => None,
             #[cfg(zcash_unstable = "nutachyon")]
             NetworkUpgrade::NuTachyon => None,
         }
@@ -631,6 +632,7 @@ impl Parameters for TestNetwork {
             NetworkUpgrade::Nu6_3 => Some(BlockHeight(4_134_000)),
             NetworkUpgrade::Zsa => None,
             NetworkUpgrade::Nu7 => Some(BlockHeight(4_465_026)),
+            NetworkUpgrade::Nu8 => Some(BlockHeight(4_726_000)),
             #[cfg(zcash_unstable = "nutachyon")]
             NetworkUpgrade::NuTachyon => None,
         }
@@ -715,6 +717,10 @@ pub enum NetworkUpgrade {
     ///
     /// [Nu7]: https://z.cash/upgrade/nu7/
     Nu7,
+    /// The [Nu8] network upgrade.
+    ///
+    /// [Nu8]: https://z.cash/upgrade/nu8/
+    Nu8,
     /// The NuTachyon network upgrade.
     #[cfg(zcash_unstable = "nutachyon")]
     NuTachyon,
@@ -738,6 +744,7 @@ impl fmt::Display for NetworkUpgrade {
             NetworkUpgrade::Nu6_3 => write!(f, "Nu6.3"),
             NetworkUpgrade::Zsa => write!(f, "Zsa"),
             NetworkUpgrade::Nu7 => write!(f, "Nu7"),
+            NetworkUpgrade::Nu8 => write!(f, "Nu8"),
             #[cfg(zcash_unstable = "nutachyon")]
             NetworkUpgrade::NuTachyon => write!(f, "NuTachyon"),
         }
@@ -762,6 +769,7 @@ impl NetworkUpgrade {
             NetworkUpgrade::Nu6_3 => BranchId::Nu6_3,
             NetworkUpgrade::Zsa => BranchId::Zsa,
             NetworkUpgrade::Nu7 => BranchId::Nu7,
+            NetworkUpgrade::Nu8 => BranchId::Nu8,
             #[cfg(zcash_unstable = "nutachyon")]
             NetworkUpgrade::NuTachyon => BranchId::NuTachyon,
         }
@@ -781,6 +789,7 @@ pub const UPGRADES_IN_ORDER: &[NetworkUpgrade] = &[
     NetworkUpgrade::Nu6_2,
     NetworkUpgrade::Nu6_3,
     NetworkUpgrade::Nu7,
+    NetworkUpgrade::Nu8,
     // The deployed ZSA protocol never activates on a network that activates NU7, and
     // vice versa; it follows NU7 here because NU7 has activation heights on mainnet and
     // testnet while ZSA has none.
@@ -924,6 +933,10 @@ pub enum BranchId {
     ///
     /// The consensus branch identifier is `0x77190AD9`.
     Nu7,
+    /// The consensus rules to be deployed by [`NetworkUpgrade::Nu8`].
+    ///
+    /// The consensus branch identifier is `0x42E13092`.
+    Nu8,
     /// The consensus rules deployed by [`NetworkUpgrade::NuTachyon`].
     #[cfg(zcash_unstable = "nutachyon")]
     NuTachyon,
@@ -950,6 +963,7 @@ impl TryFrom<u32> for BranchId {
             0x37a5_165b => Ok(BranchId::Nu6_3),
             0x7719_0ad8 => Ok(BranchId::Zsa), // ZSA
             0x7719_0ad9 => Ok(BranchId::Nu7),
+            0x42e1_3092 => Ok(BranchId::Nu8),
             #[cfg(zcash_unstable = "nutachyon")]
             0xffff_fffc => Ok(BranchId::NuTachyon),
             _ => Err("Unknown consensus branch ID"),
@@ -973,6 +987,7 @@ impl From<BranchId> for u32 {
             BranchId::Nu6_3 => 0x37a5_165b,
             BranchId::Zsa => 0x7719_0ad8, // ZSA
             BranchId::Nu7 => 0x7719_0ad9,
+            BranchId::Nu8 => 0x42e1_3092,
             #[cfg(zcash_unstable = "nutachyon")]
             BranchId::NuTachyon => 0xffff_fffc,
         }
@@ -1014,6 +1029,7 @@ impl BranchId {
             BranchId::Nu6_3 => NetworkUpgrade::Nu6_3,
             BranchId::Zsa => NetworkUpgrade::Zsa,
             BranchId::Nu7 => NetworkUpgrade::Nu7,
+            BranchId::Nu8 => NetworkUpgrade::Nu8,
             #[cfg(zcash_unstable = "nutachyon")]
             BranchId::NuTachyon => NetworkUpgrade::NuTachyon,
         })
@@ -1072,7 +1088,7 @@ impl BranchId {
             | Nu6_2 => true,
             BranchId::Nu6_3 => true,
             BranchId::Zsa => false,
-            BranchId::Nu7 => false,
+            BranchId::Nu7 | BranchId::Nu8 => false,
             #[cfg(zcash_unstable = "nutachyon")]
             BranchId::NuTachyon => false,
         }
@@ -1086,7 +1102,7 @@ impl BranchId {
             Sapling | Blossom | Heartwood | Canopy | Nu5 | Nu6 | Nu6_1 | Nu6_2 => true,
             BranchId::Nu6_3 => true,
             BranchId::Zsa => true,
-            BranchId::Nu7 => true,
+            BranchId::Nu7 | BranchId::Nu8 => true,
             #[cfg(zcash_unstable = "nutachyon")]
             BranchId::NuTachyon => true,
         }
@@ -1100,7 +1116,7 @@ impl BranchId {
             Nu5 | Nu6 | Nu6_1 | Nu6_2 => true,
             BranchId::Nu6_3 => true,
             BranchId::Zsa => true,
-            BranchId::Nu7 => true,
+            BranchId::Nu7 | BranchId::Nu8 => true,
             #[cfg(zcash_unstable = "nutachyon")]
             BranchId::NuTachyon => true,
         }
@@ -1117,7 +1133,7 @@ impl BranchId {
             Nu6_2 => Some(OrchardProtocolRevision::V2),
             Nu6_3 => Some(OrchardProtocolRevision::V3),
             Zsa => Some(OrchardProtocolRevision::ZSA),
-            Nu7 => Some(OrchardProtocolRevision::V3),
+            Nu7 | Nu8 => Some(OrchardProtocolRevision::V3),
             #[cfg(zcash_unstable = "nutachyon")]
             NuTachyon => Some(OrchardProtocolRevision::V3),
         }
@@ -1173,6 +1189,7 @@ pub mod testing {
             BranchId::Nu6_3,
             BranchId::Zsa,
             BranchId::Nu7,
+            BranchId::Nu8,
             #[cfg(zcash_unstable = "nutachyon")]
             BranchId::NuTachyon,
         ])
@@ -1321,6 +1338,25 @@ mod tests {
         );
         assert_eq!(BranchId::try_from(RETIRED_NU7_BRANCH_ID), Ok(BranchId::Zsa));
         assert!(BranchId::try_from(NU7_PLACEHOLDER).is_err());
+
+        const NU8_BRANCH_ID: u32 = 0x42e1_3092;
+        assert_eq!(BranchId::try_from(NU8_BRANCH_ID), Ok(BranchId::Nu8));
+        assert_eq!(u32::from(BranchId::Nu8), NU8_BRANCH_ID);
+        assert_eq!(BranchId::Nu8.network_upgrade(), Some(NetworkUpgrade::Nu8));
+        assert_eq!(NetworkUpgrade::Nu8.branch_id(), BranchId::Nu8);
+        assert_eq!(MAIN_NETWORK.activation_height(NetworkUpgrade::Nu8), None);
+        assert_eq!(
+            super::TEST_NETWORK.activation_height(NetworkUpgrade::Nu8),
+            Some(BlockHeight(4_726_000))
+        );
+        assert_eq!(
+            BranchId::for_height(&super::TEST_NETWORK, BlockHeight(4_725_999)),
+            BranchId::Nu7
+        );
+        assert_eq!(
+            BranchId::for_height(&super::TEST_NETWORK, BlockHeight(4_726_000)),
+            BranchId::Nu8
+        );
     }
 
     #[test]
@@ -1347,6 +1383,14 @@ mod tests {
         assert_eq!(
             BranchId::Zsa.orchard_protocol_revision(),
             Some(OrchardProtocolRevision::ZSA)
+        );
+        assert_eq!(
+            BranchId::Nu7.orchard_protocol_revision(),
+            Some(OrchardProtocolRevision::V3)
+        );
+        assert_eq!(
+            BranchId::Nu8.orchard_protocol_revision(),
+            Some(OrchardProtocolRevision::V3)
         );
         #[cfg(zcash_unstable = "nutachyon")]
         assert_eq!(
