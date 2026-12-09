@@ -86,7 +86,7 @@ pub fn default_tx_expiry_delta(consensus_branch_id: BranchId) -> u32 {
         | BranchId::Nu6_1
         | BranchId::Nu6_2
         | BranchId::Nu6_3 => BLOSSOM_DEFAULT_TX_EXPIRY_DELTA,
-        BranchId::Nu7 => NU7_DEFAULT_TX_EXPIRY_DELTA,
+        BranchId::Nu7 | BranchId::Nu8 => NU7_DEFAULT_TX_EXPIRY_DELTA,
         #[cfg(zcash_unstable = "nutachyon")]
         BranchId::NuTachyon => NU7_DEFAULT_TX_EXPIRY_DELTA,
     }
@@ -966,7 +966,7 @@ impl<P, U> Builder<P, U> {
             // and the consensus branch is one in which Ironwood is active.
             let ironwood_branch = match self.consensus_branch_id {
                 BranchId::Nu6_3 => true,
-                BranchId::Nu7 => true,
+                BranchId::Nu7 | BranchId::Nu8 => true,
                 #[cfg(zcash_unstable = "nutachyon")]
                 BranchId::NuTachyon => true,
                 _ => false,
@@ -977,6 +977,24 @@ impl<P, U> Builder<P, U> {
                     self.consensus_branch_id,
                     version,
                     None,
+                ));
+            }
+        }
+
+        // Defense-in-depth ZIP 219 check: NU8 closes net deposits into the Sapling pool
+        // (i.e. `valueBalanceSapling < 0`, where Sapling outputs exceed Sapling spends).
+        if self.consensus_branch_id == BranchId::Nu8 {
+            let sapling_vb = self
+                .sapling_builder
+                .as_ref()
+                .map_or_else(ZatBalance::zero, |builder| {
+                    builder.value_balance::<ZatBalance>()
+                });
+            if sapling_vb < ZatBalance::zero() {
+                return Err(Error::TargetIncompatible(
+                    self.consensus_branch_id,
+                    version,
+                    Some(PoolType::SAPLING),
                 ));
             }
         }
