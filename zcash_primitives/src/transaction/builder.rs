@@ -3330,4 +3330,102 @@ mod tests {
         let other = cached_orchard_proving_key(OrchardCircuitVersion::PostNu6_3);
         assert!(!ptr::eq(first, other));
     }
+
+    #[test]
+    fn nu8_zip219_rejects_net_sapling_deposit() {
+        use zcash_protocol::PoolType;
+
+        let nu8_height = TEST_NETWORK
+            .activation_height(NetworkUpgrade::Nu8)
+            .expect("TEST_NETWORK defines NU8 activation height");
+
+        let extsk = ExtendedSpendingKey::master(&[]).expect("valid master key");
+        let dfvk = extsk.to_diversifiable_full_viewing_key();
+        let ovk = Some(dfvk.fvk().ovk);
+        let to = dfvk.default_address().1;
+
+        let mut rng = UnwrapErr(SysRng);
+        let note = to.create_note(
+            sapling::value::NoteValue::from_raw(50_000),
+            Rseed::BeforeZip212(jubjub::Fr::random(&mut rng)),
+        );
+        let cmu = Node::from_cmu(&note.cmu());
+        let mut tree = CommitmentTree::<Node, 32>::empty();
+        tree.append(cmu).unwrap();
+        let witness = IncrementalWitness::from_tree(tree).unwrap();
+
+        let make_builder = || {
+            let build_config = BuildConfig::Standard {
+                sapling_anchor: Some(witness.root().into()),
+                orchard_anchor: Some(orchard::Anchor::empty_tree()),
+                ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            };
+            Builder::new(TEST_NETWORK, nu8_height, build_config)
+        };
+
+        // Pure Sapling output (valueBalanceSapling < 0) is rejected under NU8.
+        let mut deposit_only = make_builder();
+        deposit_only
+            .add_sapling_output::<Infallible>(
+                ovk,
+                to,
+                Zatoshis::const_from_u64(10_000),
+                MemoBytes::empty(),
+            )
+            .unwrap();
+        assert_matches!(
+            deposit_only.propose_version::<Infallible>(TxVersion::V6),
+            Err(Error::TargetIncompatible(
+                BranchId::Nu8,
+                TxVersion::V6,
+                Some(PoolType::SAPLING),
+            ))
+        );
+
+        // Sapling output exceeding Sapling spend (valueBalanceSapling < 0) is rejected.
+        let mut net_deposit = make_builder();
+        net_deposit
+            .add_sapling_spend::<Infallible>(
+                dfvk.fvk().clone(),
+                note.clone(),
+                witness.path().unwrap(),
+            )
+            .unwrap();
+        net_deposit
+            .add_sapling_output::<Infallible>(
+                ovk,
+                to,
+                Zatoshis::const_from_u64(60_000),
+                MemoBytes::empty(),
+            )
+            .unwrap();
+        assert_matches!(
+            net_deposit.propose_version::<Infallible>(TxVersion::V6),
+            Err(Error::TargetIncompatible(
+                BranchId::Nu8,
+                TxVersion::V6,
+                Some(PoolType::SAPLING),
+            ))
+        );
+
+        // Net Sapling spend (valueBalanceSapling >= 0) passes the ZIP 219 guard.
+        let mut net_withdrawal = make_builder();
+        net_withdrawal
+            .add_sapling_spend::<Infallible>(dfvk.fvk().clone(), note, witness.path().unwrap())
+            .unwrap();
+        net_withdrawal
+            .add_sapling_output::<Infallible>(
+                ovk,
+                to,
+                Zatoshis::const_from_u64(40_000),
+                MemoBytes::empty(),
+            )
+            .unwrap();
+        assert_matches!(
+            net_withdrawal.propose_version::<Infallible>(TxVersion::V6),
+            Ok(())
+        );
+    }
 }

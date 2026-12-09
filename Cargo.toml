@@ -232,3 +232,10 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(zcash_unstable, values("nutachyon", "zip233"))',
   'cfg(live_network_tests)',
 ] }
+
+# Unify crates.io transitive dependencies (e.g. `zcash_transparent` -> `zcash_protocol`)
+# with the patched workspace crates so the fork workspace builds with a single
+# `zcash_protocol` / `zcash_primitives` instance.
+[patch.crates-io]
+zcash_protocol = { path = "components/zcash_protocol" }
+zcash_primitives = { path = "zcash_primitives" }
